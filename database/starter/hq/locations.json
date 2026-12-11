@@ -1,0 +1,392 @@
+[
+    {
+        "id": "0365c8c5-2d13-4fde-91e5-7061adb5b0a2",
+        "code": "R003JHN",
+        "name": "BKC TAMAN MURNI BATU PAHAT",
+        "location_type": "branch",
+        "city": "Batu Pahat",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "07f08ad6-fe58-11ef-a2c3-00155d060d12",
+        "code": "BKC_MASAI",
+        "name": "Masai",
+        "location_type": "branch",
+        "city": "Masai",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "1bed24da-7753-4238-9323-b2899a3165c9",
+        "code": "BKC_BANDAR_PENAWAR",
+        "name": "Bandar Penawar",
+        "location_type": "branch",
+        "city": "Bandar Penawar",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "22c4b6e1-69cb-11ef-8e56-401a58b01058",
+        "code": "BKC_AYER_HITAM",
+        "name": "Ayer Hitam",
+        "location_type": "branch",
+        "city": "Ayer Hitam",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "2dbf0e84-e392-435c-89f7-b00c0c75825f",
+        "code": "R002JHC",
+        "name": "BKC KAMPUNG MELAYU MAJIDEE",
+        "location_type": "branch",
+        "city": "Johor Bahru",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:47"
+    },
+    {
+        "id": "30ecaf0e-69bb-11ef-8e56-401a58b01058",
+        "code": "BKC_BANDAR_SERI_ALAM",
+        "name": "Bandar Seri Alam",
+        "location_type": "branch",
+        "city": "Masai",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "3e69ae5f-69ba-11ef-8e56-401a58b01058",
+        "code": "BKC_TAMAN_ADDA_HEIGHTS",
+        "name": "Taman Adda Heights",
+        "location_type": "branch",
+        "city": "Johor Bahru",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "4acf1672-69c1-11ef-8e56-401a58b01058",
+        "code": "BKC_BENUT",
+        "name": "Benut",
+        "location_type": "branch",
+        "city": "Pontian",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "4b5d18ef-69b5-11ef-8e56-401a58b01058",
+        "code": "BKC_KOTA_MASAI",
+        "name": "Kota Masai",
+        "location_type": "branch",
+        "city": "Pasir Gudang",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "515bd5fc-4e79-5c64-bfea-f32558302aa0",
+        "code": "B02",
+        "name": "Ayer Keroh branch",
+        "location_type": "branch",
+        "city": "Ayer Keroh",
+        "active": true,
+        "created_at": "2026-11-19 00:21:32",
+        "updated_at": "2026-11-19 00:21:32"
+    },
+    {
+        "id": "60106af7-5623-11f0-8c4a-e454e8568e0f",
+        "code": "BKC_KOTA_BHARU",
+        "name": "Kota Bharu",
+        "location_type": "branch",
+        "city": "Kota Bharu",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "6454b76c-69cc-11ef-8e56-401a58b01058",
+        "code": "BKC_BUKIT_GAMBIR",
+        "name": "Bukit Gambir",
+        "location_type": "branch",
+        "city": "Tangkak",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "6948d6c3-69cb-11ef-8e56-401a58b01058",
+        "code": "BKC_KLUANG",
+        "name": "Kluang",
+        "location_type": "branch",
+        "city": "Kluang",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "6c8d0baf-69c3-11ef-8e56-401a58b01058",
+        "code": "BKC_ENDAU",
+        "name": "Endau",
+        "location_type": "branch",
+        "city": "Endau",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "70a29bdb-68af-4aea-b488-b63c4fe571fc",
+        "code": "R001JHS",
+        "name": "BKC TAMAN RINTING (HQ)",
+        "location_type": "branch",
+        "city": "Masai",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "81317d64-69cd-11ef-8e56-401a58b01058",
+        "code": "BKC_TONGKANG_PECAH",
+        "name": "Tongkang Pecah",
+        "location_type": "branch",
+        "city": "Batu Pahat",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "82541197-69b7-11ef-8e56-401a58b01058",
+        "code": "BKC_MOUNT_AUSTIN",
+        "name": "Mount Austin",
+        "location_type": "branch",
+        "city": "Johor Bahru",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "825cdaba-0894-11f0-a2c3-00155d060d12",
+        "code": "BKC_KOTA_PUTERI",
+        "name": "Kota Puteri",
+        "location_type": "branch",
+        "city": "Johor Bahru",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "84c14b20-2699-5bb1-beb4-fca8c0c3d344",
+        "code": "WH",
+        "name": "Central warehouse",
+        "location_type": "warehouse",
+        "city": "Melaka",
+        "active": true,
+        "created_at": "2026-11-19 00:21:32",
+        "updated_at": "2026-11-19 00:21:32"
+    },
+    {
+        "id": "93a6f6e0-69b9-11ef-8e56-401a58b01058",
+        "code": "BKC_TAMAN_IMPIAN_EMAS",
+        "name": "Taman Impian Emas",
+        "location_type": "branch",
+        "city": "Johor Bahru",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "961f9005-a81f-470f-8972-3a6661d75a0d",
+        "code": "R004JHE",
+        "name": "BKC TUN HABAB KOTA TINGGI",
+        "location_type": "branch",
+        "city": "Kota Tinggi",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:47"
+    },
+    {
+        "id": "a63e4948-bc2a-11ef-aaef-00155d060d12",
+        "code": "BKC_GELANG_PATAH",
+        "name": "Gelang Patah",
+        "location_type": "branch",
+        "city": "Johor Bahru",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "a63e6d42-bc2a-11ef-aaef-00155d060d12",
+        "code": "BKC_TAMAN_PERLING",
+        "name": "Taman Perling",
+        "location_type": "branch",
+        "city": "Johor Bahru",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "a7bbf7d2-69bb-11ef-8e56-401a58b01058",
+        "code": "BKC_KULAI",
+        "name": "Kulai",
+        "location_type": "branch",
+        "city": "Kulai",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "ac70dad6-69b5-11ef-8e56-401a58b01058",
+        "code": "BKC_CAHAYA_MASAI",
+        "name": "Cahaya Masai",
+        "location_type": "branch",
+        "city": "Pasir Gudang",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "b36e7864-2a32-11f0-90fd-00155d060d12",
+        "code": "BKC_PAGOH",
+        "name": "Pagoh",
+        "location_type": "branch",
+        "city": "Muar",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "b9a788e3-69cb-11ef-8e56-401a58b01058",
+        "code": "BKC_SEGAMAT",
+        "name": "Segamat",
+        "location_type": "branch",
+        "city": "Segamat",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "c17edd88-9e88-5cf5-b79d-02f0293a2ad4",
+        "code": "HQ",
+        "name": "HQ",
+        "location_type": "headquarters",
+        "city": "Melaka",
+        "active": true,
+        "created_at": "2026-11-19 00:21:32",
+        "updated_at": "2026-11-19 00:21:32"
+    },
+    {
+        "id": "c76191ca-69b8-11ef-8e56-401a58b01058",
+        "code": "BKC_TAMAN_TERATAI",
+        "name": "Taman Teratai",
+        "location_type": "branch",
+        "city": "Skudai",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "ccc2a2ca-69b4-11ef-8e56-401a58b01058",
+        "code": "BKC_TAMAN_BUKIT_DAHLIA",
+        "name": "Taman Bukit Dahlia",
+        "location_type": "branch",
+        "city": "Pasir Gudang",
+        "active": true,
+        "created_at": "2026-11-30 19:02:46",
+        "updated_at": "2026-11-30 19:02:46"
+    },
+    {
+        "id": "d3e0b827-69cd-11ef-8e56-401a58b01058",
+        "code": "BKC_PARIT_RAJA",
+        "name": "Parit Raja",
+        "location_type": "branch",
+        "city": "Batu Pahat",
+        "active": true,
+        "created_at": "2026-11-30 19:02:47",
+        "updated_at": "2026-11-30 19:02:47"
+    },
+    {
+        "id": "db70fe29-69c0-11ef-8e56-401a58b01058",
+        "code": "BKC_PUSAT_PERDAGANGAN_KOTA_TINGGI",
+        "name": "Pusat Perdagangan Kota Tinggi",
+        "location_type": "branch",
+        "city": "Kota Tinggi",
+        "active": true,
+        "created_at": "2026-11-30 19:02:47",
+        "updated_at": "2026-11-30 19:02:47"
+    },
+    {
+        "id": "dde9ea97-69c3-11ef-8e56-401a58b01058",
+        "code": "BKC_MERSING",
+        "name": "Mersing",
+        "location_type": "branch",
+        "city": "Mersing",
+        "active": true,
+        "created_at": "2026-11-30 19:02:47",
+        "updated_at": "2026-11-30 19:02:47"
+    },
+    {
+        "id": "e0cb7ca5-cb0e-5c6c-9299-5233a4a695bf",
+        "code": "B01",
+        "name": "Melaka branch",
+        "location_type": "branch",
+        "city": "Melaka",
+        "active": true,
+        "created_at": "2026-11-19 00:21:32",
+        "updated_at": "2026-11-19 00:21:32"
+    },
+    {
+        "id": "e1651f6c-69b6-11ef-8e56-401a58b01058",
+        "code": "BKC_TAMAN_SCIENTEX",
+        "name": "Taman Scientex",
+        "location_type": "branch",
+        "city": "Pasir Gudang",
+        "active": true,
+        "created_at": "2026-11-30 19:02:47",
+        "updated_at": "2026-11-30 19:02:47"
+    },
+    {
+        "id": "e3eb2cf3-f5a5-11ef-a2c3-00155d060d12",
+        "code": "BKC_TAMAN_UNIVERSITI",
+        "name": "Taman Universiti",
+        "location_type": "branch",
+        "city": "Skudai",
+        "active": true,
+        "created_at": "2026-11-30 19:02:47",
+        "updated_at": "2026-11-30 19:02:47"
+    },
+    {
+        "id": "e4e957eb-69cc-11ef-8e56-401a58b01058",
+        "code": "BKC_PARIT_JAWA",
+        "name": "Parit Jawa",
+        "location_type": "branch",
+        "city": "Muar",
+        "active": true,
+        "created_at": "2026-11-30 19:02:47",
+        "updated_at": "2026-11-30 19:02:47"
+    },
+    {
+        "id": "fe64197d-69b9-11ef-8e56-401a58b01058",
+        "code": "BKC_TAMAN_CEMPAKA",
+        "name": "Taman Cempaka",
+        "location_type": "branch",
+        "city": "Johor Bahru",
+        "active": true,
+        "created_at": "2026-11-30 19:02:47",
+        "updated_at": "2026-11-30 19:02:47"
+    },
+    {
+        "id": "ffd5c841-69b8-11ef-8e56-401a58b01058",
+        "code": "BKC_PULAI_MUTIARA",
+        "name": "Pulai Mutiara",
+        "location_type": "branch",
+        "city": "Skudai",
+        "active": true,
+        "created_at": "2026-11-30 19:02:47",
+        "updated_at": "2026-11-30 19:02:47"
+    }
+]

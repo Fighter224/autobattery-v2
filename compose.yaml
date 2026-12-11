@@ -1,0 +1,97 @@
+# AutoBattery on real database servers, all on one computer:
+#   HQ and Accounting on PostgreSQL, Inventory and Sales on MySQL, Procurement on SQL Server.
+#
+#   docker compose up -d --build      then open http://localhost:8080
+#   docker compose exec app php artisan autobattery:demo     (optional demo business)
+#
+# Passwords below are for a local demo only. Change them (in a .env file next to this one) for real use.
+x-db: &db
+  HQ_DB_DRIVER: pgsql
+  HQ_DB_HOST: postgres
+  HQ_DB_PORT: 5432
+  HQ_DB_DATABASE: autobattery_hq
+  HQ_DB_USERNAME: autobattery
+  HQ_DB_PASSWORD: ${POSTGRES_PASSWORD:-autobattery-demo}
+  ACCOUNTING_DB_DRIVER: pgsql
+  ACCOUNTING_DB_HOST: postgres
+  ACCOUNTING_DB_PORT: 5432
+  ACCOUNTING_DB_DATABASE: autobattery_accounting
+  ACCOUNTING_DB_USERNAME: autobattery
+  ACCOUNTING_DB_PASSWORD: ${POSTGRES_PASSWORD:-autobattery-demo}
+  INVENTORY_DB_DRIVER: mysql
+  INVENTORY_DB_HOST: mysql
+  INVENTORY_DB_PORT: 3306
+  INVENTORY_DB_DATABASE: autobattery_inventory
+  INVENTORY_DB_USERNAME: root
+  INVENTORY_DB_PASSWORD: ${MYSQL_PASSWORD:-autobattery-demo}
+  SALES_DB_DRIVER: mysql
+  SALES_DB_HOST: mysql
+  SALES_DB_PORT: 3306
+  SALES_DB_DATABASE: autobattery_sales
+  SALES_DB_USERNAME: root
+  SALES_DB_PASSWORD: ${MYSQL_PASSWORD:-autobattery-demo}
+  PROCUREMENT_DB_DRIVER: sqlsrv
+  PROCUREMENT_DB_HOST: sqlserver
+  PROCUREMENT_DB_PORT: 1433
+  PROCUREMENT_DB_DATABASE: autobattery_procurement
+  PROCUREMENT_DB_USERNAME: sa
+  PROCUREMENT_DB_PASSWORD: ${SQLSERVER_PASSWORD:-AutoBattery#Demo2026}
+  PROCUREMENT_DB_TRUST_SERVER_CERTIFICATE: "true"
+  AUTOBATTERY_SYSTEMS: hq,procurement,inventory,sales,accounting
+  DB_CONNECTION: hq
+  APP_URL: http://localhost:8080
+  SESSION_DRIVER: file
+  CACHE_STORE: file
+  QUEUE_CONNECTION: sync
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: autobattery
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-autobattery-demo}
+      POSTGRES_DB: postgres
+    ports: ["5433:5432"]
+    volumes: [postgres:/var/lib/postgresql/data]
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD:-autobattery-demo}
+    ports: ["3307:3306"]
+    volumes: [mysql:/var/lib/mysql]
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${SQLSERVER_PASSWORD:-AutoBattery#Demo2026}
+      MSSQL_PID: Developer
+    ports: ["1434:1433"]
+    volumes: [sqlserver:/var/opt/mssql]
+
+  app:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    image: autobattery-v2-app
+    # Runs as your own user, so files it writes in the project folder stay yours.
+    user: "${UID:-1000}:${GID:-1000}"
+    environment: *db
+    command: docker/start.sh
+    ports: ["8080:8000"]
+    volumes: [".:/app"]
+    depends_on: [postgres, mysql, sqlserver]
+
+  # Keeps the systems in step every minute: sends waiting events and refreshes shared lists.
+  sync:
+    image: autobattery-v2-app
+    user: "${UID:-1000}:${GID:-1000}"
+    environment: *db
+    command: sh -c "sleep 60 && php artisan schedule:work"
+    volumes: [".:/app"]
+    depends_on: [app]
+    restart: unless-stopped
+
+volumes:
+  postgres:
+  mysql:
+  sqlserver:
