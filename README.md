@@ -47,6 +47,57 @@ These are demo logins, the same in every copy. Change them before using the app 
 
 Keep the systems in sync by running `php artisan schedule:work` in a second terminal. To start over, run `php artisan autobattery:install --fresh` (this deletes all data).
 
+## Import the example data by hand
+
+`php artisan autobattery:demo` makes example data for you. To import it yourself instead, use these ready-made files. Each has the tables, the logins and three months of made-up business (September to December 2026):
+
+| Database | Folder |
+|---|---|
+| MySQL / MariaDB (XAMPP, Laragon) | [`database/sql/mysql/demo`](database/sql/mysql/demo) |
+| PostgreSQL | [`database/sql/postgresql/demo`](database/sql/postgresql/demo) |
+| SQL Server | [`database/sql/sqlserver/demo`](database/sql/sqlserver/demo) |
+
+Import **all five** files, each into its own empty database. Records in one system point to records in the others.
+
+### All five on MySQL (XAMPP)
+
+1. Download the project and its packages. The `pdo_mysql` PHP extension must be on.
+
+   ```bash
+   git clone https://github.com/Fighter224/autobattery-v2.git
+   cd autobattery-v2
+   php -r "copy('.env.mysql.example', '.env');"
+   composer install --ignore-platform-req=php+
+   php artisan key:generate
+   ```
+
+2. Start MySQL. In phpMyAdmin, open the **SQL** tab and create the databases:
+
+   ```sql
+   CREATE DATABASE autobattery_hq          CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   CREATE DATABASE autobattery_procurement CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   CREATE DATABASE autobattery_inventory   CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   CREATE DATABASE autobattery_sales       CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   CREATE DATABASE autobattery_accounting  CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   ```
+
+3. Click each database, open **Import**, and choose the file with the same name: `hq.sql` into `autobattery_hq`, and so on. All the files are under 2 MB.
+
+4. If your MySQL has a password, put it in the five `*_DB_PASSWORD=` lines of `.env`. Then run `php artisan serve` and open http://127.0.0.1:8000.
+
+Don't run `autobattery:demo` after importing: the data is already there.
+
+### PostgreSQL or SQL Server
+
+Create the same five databases, then import each file into its own database, for example:
+
+```bash
+psql -U postgres -d autobattery_hq -f database/sql/postgresql/demo/hq.sql
+sqlcmd -S localhost -U sa -d autobattery_procurement -I -f 65001 -i database/sql/sqlserver/demo/procurement.sql
+```
+
+Copy `.env.example` to `.env` and fill in the database settings. It expects PostgreSQL for HQ and Accounting, MySQL for Inventory and Sales, and SQL Server for Procurement.
+
 ## How the systems are linked
 
 ```
@@ -120,6 +171,7 @@ Each staff account belongs to one location (set in HQ → Staff). Cashiers work 
 | `php artisan autobattery:demo` | Fills empty systems with about three months of made-up business, made through the real actions |
 | `php artisan autobattery:sync` | Sends waiting events and refreshes the shared lists |
 | `php scripts/build-sql.php` | Rebuilds `database/sql/` from the migrations (no database server needed) |
+| `php scripts/build-demo-sql.php` | Rebuilds `database/sql/*/demo/` from SQLite databases filled by `autobattery:demo` |
 | `python3 scripts/build-erd.py` | Rebuilds the ERD from `database/sql/mysql/` |
 | `python3 scripts/build-erd-clean.py` | Rebuilds the clean ERD (takes about a minute) |
 

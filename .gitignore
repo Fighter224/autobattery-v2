@@ -44,3 +44,4 @@ __pycache__/
 
 # Example settings for a one-laptop setup.
 !.env.sqlite.example
+!.env.mysql.example
