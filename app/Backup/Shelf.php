@@ -34,7 +34,7 @@ final class Shelf
     {
         $folder = $this->folderOf($system);
         File::ensureDirectoryExists($folder);
-        $id = now()->format('Ymd-His').'-'.Str::lower(Str::random(6));
+        $id = now()->format('Ymd-His-u').'-'.Str::lower(Str::random(4));
         $info = ['id' => $id, 'system' => $system, 'made_at' => now()->toIso8601String(), 'size' => strlen($gz), 'sha256' => hash('sha256', $gz),
             'by' => mb_substr((string) ($about['by'] ?? 'automatic'), 0, 150), 'kind' => mb_substr((string) ($about['kind'] ?? 'manual'), 0, 30)];
         // The list reads the .json files, so write that last: a half-written backup is never offered.

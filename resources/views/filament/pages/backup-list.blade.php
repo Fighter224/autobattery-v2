@@ -13,7 +13,7 @@
                         <td style="{{ $cell }}">{{ ucfirst($b['kind']) }}</td>
                         <td style="{{ $cell }}">{{ $b['by'] }}</td>
                         <td style="{{ $cell }};white-space:nowrap">{{ $size($b) }}</td>
-                        <td style="{{ $cell }};text-align:right">{{ ($this->restoreAction)(['id' => $b['id'], 'here' => $fromHere, 'when' => $when($b)]) }}</td>
+                        <td style="{{ $cell }};text-align:right;white-space:nowrap">{{ ($this->downloadAction)(['id' => $b['id'], 'here' => $fromHere]) }} {{ ($this->restoreAction)(['id' => $b['id'], 'here' => $fromHere, 'when' => $when($b)]) }}</td>
                     </tr>
                 @endforeach
             </tbody>

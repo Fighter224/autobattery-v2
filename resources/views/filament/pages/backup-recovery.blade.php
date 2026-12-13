@@ -9,7 +9,7 @@
         @if ($error)
             <div role="alert" style="text-align:center;padding:24px 16px">
                 <strong style="font-size:1.15rem;color:#9f1239">HQ can't be reached</strong>
-                <p style="margin:8px 0 4px">The list of backups is kept at HQ. You can still restore a copy from this computer, below.</p>
+                <p style="margin:8px 0 4px">The list of backups is kept at HQ. You can still restore a copy from this computer, below, or upload a backup file.</p>
                 <p style="margin:0 0 16px;font-size:.85rem;color:#52525b;overflow-wrap:anywhere">{{ $error }}</p>
                 <x-filament::button wire:click="$refresh" icon="heroicon-m-arrow-path">Try again</x-filament::button>
             </div>
@@ -23,26 +23,58 @@
         @include('filament.pages.backup-list', ['list' => $here, 'fromHere' => true, 'empty' => 'No copies yet.'])
     </x-filament::section>
 
-    @if ($others)
-        <x-filament::section heading="Other systems" description="Kept here for them. Each system restores its own data, from its own Backup & recovery page.">
-            <div style="overflow-x:auto">
-                <table style="width:100%;font-size:.9rem;border-collapse:collapse">
-                    <thead><tr style="text-align:left;color:#52525b">
-                        @foreach (['System', 'Backups', 'Last backup', 'Size', 'Made by'] as $h)<th scope="col" style="{{ $cell }}">{{ $h }}</th>@endforeach
-                    </tr></thead>
-                    <tbody>
-                        @foreach ($others as $name => $list)
-                            <tr style="{{ $line }}">
-                                <td style="{{ $cell }}">{{ \App\Support\Systems::label($name) }}</td>
-                                <td style="{{ $cell }}">{{ count($list) }}</td>
-                                <td style="{{ $cell }}">{{ $list ? $when($list[0]) : 'Never' }}</td>
-                                <td style="{{ $cell }}">{{ $list ? $size($list[0]) : '—' }}</td>
-                                <td style="{{ $cell }}">{{ $list[0]['by'] ?? '—' }}</td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
+    @if ($latest)
+        <x-filament::section heading="Last backup of each system" description="Each system restores its own data, from its own Backup & recovery page.">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">
+                @foreach ($latest as $name => $last)
+                    <div style="border:1px solid rgba(127,127,127,.25);border-radius:10px;padding:12px 14px">
+                        <strong>{{ \App\Support\Systems::label($name) }}</strong>
+                        <div style="font-size:.9rem">{{ $last['info'] ? $when($last['info']) : 'Never backed up' }}</div>
+                        @if ($last['late'])
+                            <div style="font-size:.85rem;color:#9f1239;margin-top:4px">No backup in the last 2 days. Check that its computer is on.</div>
+                        @endif
+                    </div>
+                @endforeach
             </div>
+        </x-filament::section>
+
+        <x-filament::section heading="All backup files">
+            <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">
+                <x-filament::input.wrapper>
+                    <x-filament::input.select wire:model.live="onlySystem" aria-label="System">
+                        <option value="">Every system</option>
+                        @foreach ($latest as $name => $last)
+                            <option value="{{ $name }}">{{ \App\Support\Systems::label($name) }}</option>
+                        @endforeach
+                    </x-filament::input.select>
+                </x-filament::input.wrapper>
+                <x-filament::input.wrapper>
+                    <x-filament::input type="date" wire:model.live="onlyDate" aria-label="Date" />
+                </x-filament::input.wrapper>
+            </div>
+            @if ($files === [])
+                <p style="padding:16px 0;text-align:center">{{ $onlySystem || $onlyDate ? 'No backup matches this system and date.' : 'No backups yet.' }}</p>
+            @else
+                <div style="overflow-x:auto">
+                    <table style="width:100%;font-size:.9rem;border-collapse:collapse">
+                        <thead><tr style="text-align:left;color:#52525b">
+                            @foreach (['Date and time', 'System', 'Type', 'Made by', 'Size', ''] as $h)<th scope="col" style="{{ $cell }}">{{ $h }}</th>@endforeach
+                        </tr></thead>
+                        <tbody>
+                            @foreach ($files as $b)
+                                <tr style="{{ $line }}" wire:key="file-{{ $b['system'].$b['id'] }}">
+                                    <td style="{{ $cell }};white-space:nowrap">{{ $when($b) }}</td>
+                                    <td style="{{ $cell }}">{{ \App\Support\Systems::label($b['system']) }}</td>
+                                    <td style="{{ $cell }}">{{ ucfirst($b['kind']) }}</td>
+                                    <td style="{{ $cell }}">{{ $b['by'] }}</td>
+                                    <td style="{{ $cell }};white-space:nowrap">{{ $size($b) }}</td>
+                                    <td style="{{ $cell }};text-align:right">{{ ($this->downloadAction)(['id' => $b['id'], 'system' => $b['system']]) }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
         </x-filament::section>
     @endif
 </x-filament-panels::page>

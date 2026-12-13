@@ -243,9 +243,10 @@ Every system has **Settings → Backup & recovery**, for admins (for example `sa
 
 - **Back up now** sends a copy of the system's database to HQ. One is also made every day while `php artisan schedule:work` is running.
 - **Restore** fetches the chosen backup from HQ and replaces this system's data with it. The current data is saved on this computer first, as a "Before restore" copy, so a restore can be undone.
-- **Back up all systems** and **Download all** are on HQ's page. Keep a downloaded copy away from the HQ computer.
+- **Download** saves one backup as a file, for example on a USB drive. **Upload a backup file** restores from such a file, and works without HQ. A file from another system or another version is refused.
+- HQ's page also lists every backup file by date and time, with filters, and warns when a system has had no backup for 2 days. **Back up all systems** and **Download all** are there too. Keep a downloaded copy away from the HQ computer.
 
-HQ keeps the last 7 backups of each system, and always the newest "All systems" one. When HQ is off, a backup is saved on the system's own computer only, and can be restored from there.
+HQ keeps the last 7 backups of each system, and always the newest "All systems" one. When HQ is off, a backup is saved on the system's own computer only, and can be restored from there or from a downloaded file.
 
 Restoring one system doesn't change the others, so they may no longer match. To keep all five in step, restore each one to the same "All systems" backup.
 

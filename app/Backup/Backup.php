@@ -67,24 +67,38 @@ final class Backup
         return $system === 'hq' ? Shelf::hq()->list('hq') : Link::call('hq', 'backup.list', ['system' => $system])['backups'] ?? [];
     }
 
-    /**
-     * Puts back one version. The current data is saved here first, and everything is replaced in one transaction:
-     * if anything goes wrong, nothing has changed.
-     */
+    /** Puts back one version, from HQ or from the copies on this computer. */
     public static function restore(string $system, string $id, bool $fromHere, string $by): void
     {
-        if ($fromHere || $system === 'hq') {
-            $found = ($fromHere ? Shelf::local() : Shelf::hq())->get($system, $id);
-            $gz = $found['gz'];
-            if (! hash_equals($found['info']['sha256'], hash('sha256', $gz))) {
-                throw new BackupFailed('This backup file is damaged. Choose another one.');
-            }
-        } else {
-            $gz = self::unpack(Link::call('hq', 'backup.get', ['system' => $system, 'id' => $id], self::TIMEOUT));
+        self::apply($system, self::fetch($system, $id, $fromHere), $by);
+    }
+
+    /** One backup file, checked against its fingerprint. HQ reads its own folder; the others ask HQ. */
+    public static function fetch(string $system, string $id, bool $fromHere): string
+    {
+        if (! $fromHere && ! Systems::runsHere('hq')) {
+            return self::unpack(Link::call('hq', 'backup.get', ['system' => $system, 'id' => $id], self::TIMEOUT));
         }
+        if (! $fromHere && in_array('hq', config('autobattery.pretend_offline'), true)) {
+            throw new LinkUnavailable('HQ is set to look offline.');
+        }
+        $found = ($fromHere ? Shelf::local() : Shelf::hq())->get($system, $id);
+        if (! hash_equals($found['info']['sha256'], hash('sha256', $found['gz']))) {
+            throw new BackupFailed('This backup file is damaged. Choose another one.');
+        }
+
+        return $found['gz'];
+    }
+
+    /**
+     * Puts back the data in a backup file: one fetched above, or one the admin uploaded. The current data is saved here
+     * first, and everything is replaced in one transaction: if anything goes wrong, nothing has changed.
+     */
+    public static function apply(string $system, string $gz, string $by): void
+    {
         $sqlite = @gzdecode($gz);
         if ($sqlite === false) {
-            throw new BackupFailed('This backup file is damaged. Choose another one.');
+            throw new BackupFailed('This is not a complete AutoBattery backup file. Choose another one.');
         }
 
         $file = self::tempFile();
@@ -157,7 +171,7 @@ final class Backup
             throw new BackupFailed('This backup file is damaged. Choose another one.');
         }
         if ($theirs !== DB::connection($system)->getPdo()->query($migrations)->fetchAll(PDO::FETCH_COLUMN)) {
-            throw new BackupFailed('This backup was made by a different version of AutoBattery, so its tables do not match. Nothing was changed.');
+            throw new BackupFailed('This backup was made by a different version of AutoBattery, or for another system, so its tables do not match. Nothing was changed.');
         }
     }
 

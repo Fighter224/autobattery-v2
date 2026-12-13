@@ -12,6 +12,7 @@ use App\Systems\Inventory\Models\Product;
 use App\Systems\Sales\Models\Customer;
 use App\Systems\Sales\Models\Vehicle;
 use Filament\Facades\Filament;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Livewire\Livewire;
@@ -143,6 +144,43 @@ class BackupTest extends TestCase
 
         config(['autobattery.pretend_offline' => ['inventory']]);
         Livewire::test(BackupRecovery::class)->callAction('backUpAll')->assertNotified('4 of 5 systems backed up');
+    }
+
+    public function test_upload_a_file_when_hq_is_off(): void
+    {
+        $this->openAs('sales');
+        Customer::create(['name' => 'Ali']);
+        $info = Backup::make('sales', 'Test');
+        $gz = Shelf::hq()->get('sales', $info['id'])['gz'];
+        Livewire::test(BackupRecovery::class)->callAction('download', arguments: ['id' => $info['id'], 'here' => false, 'system' => 'inventory'])
+            ->assertFileDownloaded("autobattery-sales-{$info['id']}.sqlite.gz", $gz);
+        Customer::create(['name' => 'Later']);
+        config(['autobattery.pretend_offline' => ['hq']]);
+
+        $upload = fn (string $content) => Livewire::test(BackupRecovery::class)
+            ->callAction('upload', ['file' => UploadedFile::fake()->createWithContent('backup.sqlite.gz', $content)]);
+        foreach (['not a backup', gzencode('not a database'), Backup::snapshot('inventory')] as $wrong) {
+            $upload($wrong)->assertNotified('Not done');
+            $this->assertSame(2, Customer::count());
+        }
+        $upload($gz)->assertNotified('Backup restored');
+        $this->assertSame(['Ali'], Customer::pluck('name')->all());
+        $this->assertSame('before restore', Shelf::local()->list('sales')[0]['kind']);
+    }
+
+    public function test_hq_lists_every_file_by_date_and_warns_about_old_ones(): void
+    {
+        $this->openAs('hq');
+        $this->travelTo('2026-12-10 09:00:00');
+        $sales = Backup::make('sales', 'Sales person');
+        $this->travelTo('2026-12-13 10:00:00');
+        Backup::make('inventory', 'Inventory person');
+        Livewire::test(BackupRecovery::class)->assertSeeInOrder(['All backup files', '13 Dec 2026, 10:00:00', '10 Dec 2026, 09:00:00'])
+            ->assertSee('Never backed up')->assertSee('No backup in the last 2 days')
+            ->set('onlySystem', 'sales')->assertSee('Sales person')->assertDontSee('Inventory person')
+            ->set('onlyDate', '2026-12-13')->assertSee('No backup matches')
+            ->set('onlySystem', '')->assertSee('Inventory person')
+            ->callAction('download', arguments: ['id' => $sales['id'], 'system' => 'sales'])->assertFileDownloaded("autobattery-sales-{$sales['id']}.sqlite.gz");
     }
 
     public function test_only_admins_and_only_with_the_token(): void
