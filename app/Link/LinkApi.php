@@ -13,6 +13,9 @@ use InvalidArgumentException;
  *   event        an event sent from another system's outbox
  *   summary      headline figures for the HQ dashboard
  *   report       figures for one dashboard chart (see Reports)
+ *   table        one page of a table, to show live in another system (see Tables)
+ *   login        checks an email and password (HQ), when an HQ account signs in to another system
+ *   ping         answers ok, to test the link
  *   stock        units on hand of every battery at one location (Inventory), for the sales screen
  */
 final class LinkApi
@@ -26,7 +29,15 @@ final class LinkApi
             return Reports::run($system, (string) ($data['name'] ?? ''), $data['branch'] ?? null);
         }
 
+        if ($action === 'table') {
+            return Tables::page($system, (string) ($data['name'] ?? ''), (string) ($data['search'] ?? ''), (int) ($data['page'] ?? 1));
+        }
+        if ($action === 'ping') {
+            return ['ok' => true, 'system' => $system];
+        }
+
         return match ("$system:$action") {
+            'hq:login' => ['staff' => StaffLogins::check((string) ($data['email'] ?? ''), (string) ($data['password'] ?? ''))],
             'hq:feed.locations' => ['records' => Feeds::locations()],
             'hq:feed.staff' => ['records' => Feeds::staff()],
             'inventory:feed.products' => ['records' => Feeds::products()],

@@ -105,3 +105,15 @@ GO
 
 insert into [users] ([name], [email], [password], [is_admin], [role], [active], [staff_uuid], [created_at], [updated_at]) values (N'HQ admin', N'hq@gmail.com', N'$2y$12$NO5ut0VtTUTTrPIq.q1jOOC6lq5G/W52qy5XTUtqCMmQHMqBLVWCe', 1, N'admin', 1, N'c43492ee-0da3-4936-b6ba-79a5fbc66a5f', N'2026-12-10 09:00:00', N'2026-12-10 09:00:00');
 GO
+
+insert into [users] ([name], [email], [is_admin], [role], [staff_uuid], [password], [active], [created_at], [updated_at]) values (N'Procurement (HQ account)', N'procurement.hq@gmail.com', 0, N'manager', N'a1f6e0c2-5d0b-4c55-9d3e-0c6f4e1b7a01', N'$2y$12$NO5ut0VtTUTTrPIq.q1jOOC6lq5G/W52qy5XTUtqCMmQHMqBLVWCe', 1, N'2026-12-10 09:00:00', N'2026-12-10 09:00:00');
+GO
+
+insert into [users] ([name], [email], [is_admin], [role], [staff_uuid], [password], [active], [created_at], [updated_at]) values (N'Inventory (HQ account)', N'inventory.hq@gmail.com', 0, N'manager', N'a1f6e0c2-5d0b-4c55-9d3e-0c6f4e1b7a02', N'$2y$12$NO5ut0VtTUTTrPIq.q1jOOC6lq5G/W52qy5XTUtqCMmQHMqBLVWCe', 1, N'2026-12-10 09:00:00', N'2026-12-10 09:00:00');
+GO
+
+insert into [users] ([name], [email], [is_admin], [role], [staff_uuid], [password], [active], [created_at], [updated_at]) values (N'Sales (HQ account)', N'sales.hq@gmail.com', 0, N'manager', N'a1f6e0c2-5d0b-4c55-9d3e-0c6f4e1b7a03', N'$2y$12$NO5ut0VtTUTTrPIq.q1jOOC6lq5G/W52qy5XTUtqCMmQHMqBLVWCe', 1, N'2026-12-10 09:00:00', N'2026-12-10 09:00:00');
+GO
+
+insert into [users] ([name], [email], [is_admin], [role], [staff_uuid], [password], [active], [created_at], [updated_at]) values (N'Accounting (HQ account)', N'accounting.hq@gmail.com', 0, N'manager', N'a1f6e0c2-5d0b-4c55-9d3e-0c6f4e1b7a04', N'$2y$12$NO5ut0VtTUTTrPIq.q1jOOC6lq5G/W52qy5XTUtqCMmQHMqBLVWCe', 1, N'2026-12-10 09:00:00', N'2026-12-10 09:00:00');
+GO

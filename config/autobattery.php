@@ -19,4 +19,7 @@ return [
 
     // Seconds to wait for another system before giving up (the data is kept and sent later).
     'link_timeout' => (int) env('LINK_TIMEOUT', 10),
+
+    // For practice on one computer: systems that should look switched off, e.g. LINK_PRETEND_OFFLINE=hq,inventory
+    'pretend_offline' => array_values(array_filter(array_map('trim', explode(',', (string) env('LINK_PRETEND_OFFLINE', ''))))),
 ];

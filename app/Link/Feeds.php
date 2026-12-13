@@ -21,11 +21,14 @@ final class Feeds
     /** Staff logins, including the password hash, so staff use one password in every system. */
     public static function staff(): array
     {
-        return HqUser::query()->whereNotNull('staff_uuid')->get()->map(fn (HqUser $u) => [
-            'id' => $u->staff_uuid, 'code' => $u->email, 'name' => $u->name, 'active' => $u->active,
+        return HqUser::query()->whereNotNull('staff_uuid')->get()->map(self::staffRecord(...))->all();
+    }
+
+    public static function staffRecord(HqUser $u): array
+    {
+        return ['id' => $u->staff_uuid, 'code' => $u->email, 'name' => $u->name, 'active' => $u->active,
             'payload' => ['email' => $u->email, 'password' => $u->getAuthPassword(), 'role' => $u->role,
-                'is_admin' => $u->is_admin, 'location_id' => $u->location_id],
-        ])->all();
+                'is_admin' => $u->is_admin, 'location_id' => $u->location_id]];
     }
 
     public static function products(): array

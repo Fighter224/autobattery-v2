@@ -59,4 +59,12 @@ insert into `locations` (`active`, `city`, `code`, `created_at`, `id`, `location
 
 insert into `users` (`name`, `email`, `password`, `is_admin`, `role`, `active`, `staff_uuid`, `created_at`, `updated_at`) values ('HQ admin', 'hq@gmail.com', '$2y$12$NO5ut0VtTUTTrPIq.q1jOOC6lq5G/W52qy5XTUtqCMmQHMqBLVWCe', 1, 'admin', 1, 'c43492ee-0da3-4936-b6ba-79a5fbc66a5f', '2026-12-10 09:00:00', '2026-12-10 09:00:00');
 
+insert into `users` (`name`, `email`, `is_admin`, `role`, `staff_uuid`, `password`, `active`, `created_at`, `updated_at`) values ('Procurement (HQ account)', 'procurement.hq@gmail.com', 0, 'manager', 'a1f6e0c2-5d0b-4c55-9d3e-0c6f4e1b7a01', '$2y$12$NO5ut0VtTUTTrPIq.q1jOOC6lq5G/W52qy5XTUtqCMmQHMqBLVWCe', 1, '2026-12-10 09:00:00', '2026-12-10 09:00:00');
+
+insert into `users` (`name`, `email`, `is_admin`, `role`, `staff_uuid`, `password`, `active`, `created_at`, `updated_at`) values ('Inventory (HQ account)', 'inventory.hq@gmail.com', 0, 'manager', 'a1f6e0c2-5d0b-4c55-9d3e-0c6f4e1b7a02', '$2y$12$NO5ut0VtTUTTrPIq.q1jOOC6lq5G/W52qy5XTUtqCMmQHMqBLVWCe', 1, '2026-12-10 09:00:00', '2026-12-10 09:00:00');
+
+insert into `users` (`name`, `email`, `is_admin`, `role`, `staff_uuid`, `password`, `active`, `created_at`, `updated_at`) values ('Sales (HQ account)', 'sales.hq@gmail.com', 0, 'manager', 'a1f6e0c2-5d0b-4c55-9d3e-0c6f4e1b7a03', '$2y$12$NO5ut0VtTUTTrPIq.q1jOOC6lq5G/W52qy5XTUtqCMmQHMqBLVWCe', 1, '2026-12-10 09:00:00', '2026-12-10 09:00:00');
+
+insert into `users` (`name`, `email`, `is_admin`, `role`, `staff_uuid`, `password`, `active`, `created_at`, `updated_at`) values ('Accounting (HQ account)', 'accounting.hq@gmail.com', 0, 'manager', 'a1f6e0c2-5d0b-4c55-9d3e-0c6f4e1b7a04', '$2y$12$NO5ut0VtTUTTrPIq.q1jOOC6lq5G/W52qy5XTUtqCMmQHMqBLVWCe', 1, '2026-12-10 09:00:00', '2026-12-10 09:00:00');
+
 SET FOREIGN_KEY_CHECKS = 1;

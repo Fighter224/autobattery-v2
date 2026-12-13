@@ -68,23 +68,28 @@ final class Sync
     private static function copyStaff(string $system, array $records): void
     {
         $db = DB::connection($system);
-        $db->transaction(function () use ($db, $records) {
-            $seen = [];
+        $db->transaction(function () use ($db, $system, $records) {
             foreach ($records as $r) {
-                $p = $r['payload'];
-                $seen[] = $r['id'];
-                $values = ['name' => $r['name'], 'email' => $p['email'], 'password' => $p['password'], 'role' => $p['role'],
-                    'is_admin' => (bool) $p['is_admin'], 'active' => (bool) $r['active'], 'location_ref' => $p['location_id'], 'updated_at' => now()];
-                $existing = $db->table('users')->where('staff_uuid', $r['id'])->first()
-                    ?? $db->table('users')->where('email', $p['email'])->first();
-                if ($existing) {
-                    $db->table('users')->where('id', $existing->id)->update($values + ['staff_uuid' => $r['id']]);
-                } else {
-                    $db->table('users')->insert($values + ['staff_uuid' => $r['id'], 'created_at' => now()]);
-                }
+                self::copyStaffMember($system, $r);
             }
+            $seen = array_column($records, 'id');
             $db->table('users')->whereNotNull('staff_uuid')->whereNotIn('staff_uuid', $seen ?: [''])->update(['active' => false]);
         });
+    }
+
+    /** Also used when an HQ account signs in (StaffLogins). */
+    public static function copyStaffMember(string $system, array $r): void
+    {
+        $users = fn () => DB::connection($system)->table('users');
+        $p = $r['payload'];
+        $values = ['name' => $r['name'], 'email' => $p['email'], 'password' => $p['password'], 'role' => $p['role'],
+            'is_admin' => (bool) $p['is_admin'], 'active' => (bool) $r['active'], 'location_ref' => $p['location_id'], 'updated_at' => now()];
+        $existing = $users()->where('staff_uuid', $r['id'])->first() ?? $users()->where('email', $p['email'])->first();
+        if ($existing) {
+            $users()->where('id', $existing->id)->update($values + ['staff_uuid' => $r['id']]);
+        } else {
+            $users()->insert($values + ['staff_uuid' => $r['id'], 'created_at' => now()]);
+        }
     }
 
     private static function cursor(string $system, string $source, string $feed, ?string $error): void

@@ -80,6 +80,14 @@ foreach ($drivers as $folder => $driver) {
                 'staff_uuid' => $system === 'hq' ? 'c43492ee-0da3-4936-b6ba-79a5fbc66a5f' : null,
                 'created_at' => $now, 'updated_at' => $now];
             $db->table('users')->insert($login);
+            // HQ also owns one test account per system, checked by HQ at every sign-in.
+            if ($system === 'hq') {
+                foreach (['procurement' => 'a1f6e0c2-5d0b-4c55-9d3e-0c6f4e1b7a01', 'inventory' => 'a1f6e0c2-5d0b-4c55-9d3e-0c6f4e1b7a02',
+                    'sales' => 'a1f6e0c2-5d0b-4c55-9d3e-0c6f4e1b7a03', 'accounting' => 'a1f6e0c2-5d0b-4c55-9d3e-0c6f4e1b7a04'] as $other => $uuid) {
+                    $db->table('users')->insert(['name' => Systems::label($other).' (HQ account)', 'email' => "$other.hq@gmail.com",
+                        'is_admin' => false, 'role' => 'manager', 'staff_uuid' => $uuid] + $login);
+                }
+            }
         });
 
         $sql = [];

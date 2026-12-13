@@ -2,7 +2,9 @@
 
 namespace App\Providers\Filament;
 
+use App\Filament\Auth\Login;
 use App\Filament\Pages\Dashboard;
+use App\Filament\Pages\LiveData;
 use App\Support\Systems;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
@@ -50,7 +52,7 @@ abstract class SystemPanelProvider extends PanelProvider
             ->brandName('AutoBattery · '.Systems::label($this->system))
             ->brandLogo(fn () => view('filament.brand', ['system' => $this->system]))
             ->brandLogoHeight('2.25rem')
-            ->login()
+            ->login(Login::class)
             ->profile()
             ->colors(['primary' => $this->colour, 'gray' => Color::Slate, 'success' => Color::Emerald, 'warning' => Color::Amber,
                 'danger' => Color::Rose, 'info' => Color::Sky])
@@ -67,7 +69,7 @@ abstract class SystemPanelProvider extends PanelProvider
             ->renderHook(PanelsRenderHook::HEAD_END, fn () => new HtmlString(view('filament.theme', ['colour' => Systems::colour($this->system)])->render()))
             ->discoverResources(in: app_path("Systems/$ns/Filament/Resources"), for: "App\\Systems\\$ns\\Filament\\Resources")
             ->discoverPages(in: app_path("Systems/$ns/Filament/Pages"), for: "App\\Systems\\$ns\\Filament\\Pages")
-            ->pages([Dashboard::class])
+            ->pages([Dashboard::class, LiveData::class])
             ->renderHook(PanelsRenderHook::USER_MENU_BEFORE, fn () => view('filament.system-switcher', ['current' => $this->system]))
             ->middleware([
                 EncryptCookies::class, AddQueuedCookiesToResponse::class, StartSession::class, AuthenticateSession::class,

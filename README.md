@@ -12,13 +12,30 @@ Five linked systems for a car battery business. Each system has its own database
 
 20 business tables in total. The ERD, with labelled relationships and business rules, is `docs/erd/AutoBattery-v2-ERD.drawio` (A1 landscape). A clean version without the rules is `docs/erd/AutoBattery-v2-ERD-Clean.drawio`. Open both with [draw.io](https://app.diagrams.net).
 
-## Try it (quickest way)
+## Try it on your own computer
 
-Runs all five systems on one computer, with no database server to set up. You need:
+For the first try, each person runs **only their own system**. No database server and no connection to another laptop is needed. Connecting the laptops comes later.
+
+### 1. Install what you need
 
 - [Git](https://git-scm.com/downloads)
-- [PHP](https://www.php.net/downloads) 8.2 or newer, with the `pdo_sqlite`, `intl` and `zip` extensions (check with `php -m`)
+- [PHP](https://www.php.net/downloads) 8.2 or newer (on Windows, the PHP that comes with XAMPP or Laragon is fine if it is 8.2 or newer)
 - [Composer](https://getcomposer.org/download/)
+
+Open a new terminal (PowerShell on Windows) and check them:
+
+```bash
+git --version
+php -v
+composer -V
+php -m
+```
+
+The last list must include `pdo_sqlite`, `intl` and `zip`. If one is missing, run `php --ini` to find your `php.ini`, remove the `;` in front of `extension=pdo_sqlite`, `extension=intl` or `extension=zip`, save, and open a new terminal.
+
+### 2. Download the project
+
+Run these one at a time:
 
 ```bash
 git clone https://github.com/Fighter224/autobattery-v2.git
@@ -26,30 +43,89 @@ cd autobattery-v2
 php -r "copy('.env.sqlite.example', '.env');"
 composer install --ignore-platform-req=php+
 php artisan key:generate
-php artisan autobattery:install
-php artisan autobattery:demo
+```
+
+### 3. Choose your system
+
+Open the file `.env` in a text editor, find these two lines, and change both to your system. Type the name in small letters.
+
+| Your system | `AUTOBATTERY_SYSTEMS=` | `DB_CONNECTION=` |
+|---|---|---|
+| Procurement | `procurement` | `procurement` |
+| Inventory | `inventory` | `inventory` |
+| Sales | `sales` | `sales` |
+| Accounting | `accounting` | `accounting` |
+
+For example, for Sales:
+
+```
+AUTOBATTERY_SYSTEMS=sales
+DB_CONNECTION=sales
+```
+
+Leave the other lines as they are. Save the file.
+
+### 4. Load the data and start
+
+```bash
+php artisan autobattery:install --demo
 php artisan serve
 ```
 
-`autobattery:demo` is optional: it fills the systems with three months of made-up business. The Composer option is needed on PHP 8.5 and does no harm on older versions.
+The first command creates your system's database and loads three months of made-up business. It also prints a few "not updated" lines, because the other systems aren't connected yet. **That is normal.**
 
-Open http://127.0.0.1:8000 and sign in:
+Open http://127.0.0.1:8000. Only your system is listed. Press `Ctrl+C` in the terminal to stop.
 
-| System | Email | Password |
+### 5. Sign in
+
+Use your system's own account. Every password is `autobattery123`.
+
+| System | Use this now | For later, needs HQ |
 |---|---|---|
-| HQ (also works in every other system) | `hq@gmail.com` | `autobattery123` |
-| Procurement | `procurement@gmail.com` | `autobattery123` |
-| Inventory | `inventory@gmail.com` | `autobattery123` |
-| Sales | `sales@gmail.com` | `autobattery123` |
-| Accounting | `accounting@gmail.com` | `autobattery123` |
+| Procurement | `procurement@gmail.com` | `procurement.hq@gmail.com` |
+| Inventory | `inventory@gmail.com` | `inventory.hq@gmail.com` |
+| Sales | `sales@gmail.com` | `sales.hq@gmail.com` |
+| Accounting | `accounting@gmail.com` | `accounting.hq@gmail.com` |
+
+HQ itself uses `hq@gmail.com`. In any other system, that account needs HQ to be on, like everyone in HQ → Staff. HQ checks these accounts at every sign-in; people already signed in stay signed in when HQ goes off.
 
 These are demo logins, the same in every copy. Change them before using the app for real or on a shared network.
 
-Keep the systems in sync by running `php artisan schedule:work` in a second terminal. To start over, run `php artisan autobattery:install --fresh` (this deletes all data).
+### 6. Check that it works
+
+| Do this | You should see |
+|---|---|
+| Sign in with your system's own account | Your dashboard, with figures and charts |
+| Open the other pages in the menu | Your system's records |
+| Open **Other systems (live)** | "Data can't be fetched". Normal: the others aren't connected yet |
+| Sign out, then sign in with the `.hq` account | "HQ can't be reached". Normal: HQ isn't connected yet |
+
+If you see all four, your computer is ready. Next: [Run it on five computers](#run-it-on-five-computers).
+
+### Run all five on one computer
+
+For the person who tests everything together. Skip step 3, so `.env` keeps all five systems, and do the rest. Then:
+
+- Run `php artisan schedule:work` in a second terminal, to keep the systems in sync.
+- Run `php artisan autobattery:check`. All five should say `OK`.
+- To make systems look switched off, set `LINK_PRETEND_OFFLINE=hq,inventory` in `.env` and restart `php artisan serve`. Empty it again afterwards.
+
+### If something goes wrong
+
+| Problem | Fix |
+|---|---|
+| `php` or `composer` is not recognised | Install it or add its folder to PATH, then open a new terminal |
+| `could not find driver` | Turn on `pdo_sqlite` in `php.ini` (step 1) |
+| Composer says `ext-intl` or `ext-zip` is missing | Turn it on in `php.ini` (step 1) |
+| `No application encryption key` | Run `php artisan key:generate` |
+| Port 8000 is in use | Run `php artisan serve --port=8001` and open that port instead |
+| The home page lists all five systems, or the wrong one | Check the two lines in `.env` (step 3), restart `php artisan serve`, and run `php artisan autobattery:install --demo` |
+| "There is already data here" | Run `php artisan autobattery:install --fresh --demo` (this deletes all data and starts over) |
+| A change in `.env` does nothing | Stop `php artisan serve` and start it again |
 
 ## Import the example data by hand
 
-`php artisan autobattery:demo` makes example data for you. To import it yourself instead, use these ready-made files. Each has the tables, the logins and three months of made-up business (September to December 2026):
+`php artisan autobattery:install --demo` loads the example data for you. To import it yourself instead, use these ready-made files. Each has the tables, the logins and three months of made-up business (September to December 2026):
 
 | Database | Folder |
 |---|---|
@@ -85,7 +161,7 @@ Import **all five** files, each into its own empty database. Records in one syst
 
 4. If your MySQL has a password, put it in the five `*_DB_PASSWORD=` lines of `.env`. Then run `php artisan serve` and open http://127.0.0.1:8000.
 
-Don't run `autobattery:demo` after importing: the data is already there.
+Don't run `autobattery:install --demo` or `autobattery:demo` after importing: the data is already there.
 
 ### PostgreSQL or SQL Server
 
@@ -113,11 +189,32 @@ Copy `.env.example` to `.env` and fill in the database settings. It expects Post
    Sales ────────────────────────────▶ Inventory (stock goes down / back up)
             live figures
    every system ─────────────────────▶ HQ dashboard
+            tables, read live
+   every system ◀────────────────────▶ the systems that need them (Other systems (live))
 ```
 
-- **Shared lists** (locations, staff, products, suppliers) are copied into each system's `link_references` table, or into `users` for staff logins. Staff use the same email and password in every system they are allowed into.
+- **Shared lists** (locations, staff, products, suppliers) are copied into each system's `link_references` table, or into `users` for staff logins. Staff use the same email and password in every system they are allowed into, and HQ checks it when they sign in.
 - **Events** are saved in the sender's `link_outbox` table in the same transaction as the business change, then sent. If the other system is offline, the sale or delivery still goes through. The event waits and is sent by the next sync. Every event is safe to receive twice.
 - **Sync** runs every minute (`php artisan schedule:work`, or a cron job running `php artisan schedule:run`). Each dashboard also has a **Sync now** button.
+
+- **Live tables**: **Other systems (live)** in every menu reads another system's table at that moment, and saves nothing. If the other system doesn't answer, it shows "Data can't be fetched" with a **Try again** button. `app/Link/Tables.php` sets which tables and columns are shared, and which systems are offered them.
+
+### Link requests
+
+One route, `POST /link/{system}/{action}` (`routes/link.php`), with the header `Authorization: Bearer <LINK_TOKEN>` and a JSON body.
+
+| Action | Answered by | Body | Returns |
+|---|---|---|---|
+| `ping` | every system | – | `ok` |
+| `table` | every system | `name`, `search`, `page` | one page (25 rows) of a live table |
+| `summary` | every system | `branch` (optional) | dashboard figures |
+| `report` | every system | `name`, `branch` (optional) | one dashboard chart |
+| `login` | HQ | `email`, `password` | the staff record, or nothing if refused |
+| `feed.locations`, `feed.staff` | HQ | – | full list to copy |
+| `feed.products` | Inventory | – | full list to copy |
+| `feed.suppliers` | Procurement | – | full list to copy |
+| `stock` | Inventory | `location_id` | units on hand per battery |
+| `event` | Inventory, Accounting | `event_id`, `kind`, `payload` | `ok` |
 
 ## Run it on the real database servers (Docker)
 
@@ -140,14 +237,24 @@ Every system opens on a dashboard with its headline figures, charts and a list o
 
 ## Run it on five computers
 
-On each computer, in `.env`:
+1. Make sure every computer has the same version (`git pull`).
+2. Put the same block in `.env` on **all five**, with each computer's own address (with ZeroTier, its ZT IP) and one shared token:
 
-1. `AUTOBATTERY_SYSTEMS=` the one system it runs, for example `sales`.
-2. The address of every other system, for example `HQ_URL=http://192.168.1.10:8000`.
-3. The same `LINK_TOKEN` as every other computer.
-4. That system's database settings (`SALES_DB_*`), and `DB_CONNECTION=sales`.
+   ```
+   HQ_URL=http://<HQ computer>:8000
+   PROCUREMENT_URL=http://<Procurement computer>:8000
+   INVENTORY_URL=http://<Inventory computer>:8000
+   SALES_URL=http://<Sales computer>:8000
+   ACCOUNTING_URL=http://<Accounting computer>:8000
+   LINK_TOKEN=<the same long random text>
+   ```
 
-Then run `php artisan autobattery:install` and `php artisan serve --host=0.0.0.0`.
+3. Check that `AUTOBATTERY_SYSTEMS` and `DB_CONNECTION` name the one system this computer runs (on the HQ computer, `hq`). Set its database settings (`SALES_DB_*`) if it doesn't use SQLite.
+4. Run `php artisan autobattery:install --fresh --demo` on all five, so the records match. **This deletes the data in that computer's system.**
+5. Run `php artisan serve --host=0.0.0.0`, and `php artisan schedule:work` in a second terminal. Allow port 8000 through the firewall on the ZeroTier network. On Linux, use `PHP_CLI_SERVER_WORKERS=4 php artisan serve --host=0.0.0.0 --no-reload`, so HQ can answer others while its own dashboard is loading.
+6. Run `php artisan autobattery:check`. It tests the link to every system and says what is wrong.
+
+The link uses plain HTTP, and HQ sign-ins send the password through it. Use it only on a private, encrypted network such as ZeroTier, or put HTTPS in front.
 
 To set up a database without the app, import its file from `database/sql/<mysql|postgresql|sqlserver>/<system>.sql` into an empty database.
 
@@ -166,7 +273,9 @@ Each staff account belongs to one location (set in HQ → Staff). Cashiers work 
 
 | Command | What it does |
 |---|---|
-| `php artisan test` | Tests every screen and the full buy → receive → sell → bill flow, including a system being offline |
+| `php artisan test` | Tests every screen and the full buy → receive → sell → bill flow, live tables, both kinds of sign-in, and a system being offline |
+| `php artisan autobattery:install --demo` | Sets up this computer's systems with the ready-made example business |
+| `php artisan autobattery:check` | Tests the link to every system |
 | `php artisan autobattery:install --fresh` | Deletes and recreates the databases of the systems on this computer |
 | `php artisan autobattery:demo` | Fills empty systems with about three months of made-up business, made through the real actions |
 | `php artisan autobattery:sync` | Sends waiting events and refreshes the shared lists |

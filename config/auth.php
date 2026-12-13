@@ -14,7 +14,7 @@ $systems = [
 $guards = $providers = $passwords = [];
 foreach ($systems as $system => $model) {
     $guards[$system] = ['driver' => 'session', 'provider' => $system];
-    $providers[$system] = ['driver' => 'eloquent', 'model' => $model];
+    $providers[$system] = ['driver' => 'staff', 'model' => $model, 'system' => $system];
     $passwords[$system] = ['provider' => $system, 'table' => 'password_reset_tokens', 'expire' => 60, 'throttle' => 60];
 }
 
