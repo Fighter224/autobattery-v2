@@ -2,6 +2,9 @@
 
 namespace App\Link;
 
+use App\Backup\Backup;
+use App\Backup\Shelf;
+use App\Support\Systems;
 use App\Systems\Accounting\Actions\ReceiptsToBill;
 use App\Systems\Inventory\Actions\StockLedger;
 use InvalidArgumentException;
@@ -15,6 +18,7 @@ use InvalidArgumentException;
  *   report       figures for one dashboard chart (see Reports)
  *   table        one page of a table, to show live in another system (see Tables)
  *   login        checks an email and password (HQ), when an HQ account signs in to another system
+ *   backup.*     HQ keeps the other systems' backups (store, list, get); every other system can send its own (make)
  *   ping         answers ok, to test the link
  *   stock        units on hand of every battery at one location (Inventory), for the sales screen
  */
@@ -36,7 +40,16 @@ final class LinkApi
             return ['ok' => true, 'system' => $system];
         }
 
+        if ($action === 'backup.make' && $system !== 'hq') {
+            $gz = Backup::snapshot($system);
+
+            return ['data' => base64_encode($gz), 'sha256' => hash('sha256', $gz)];
+        }
+
         return match ("$system:$action") {
+            'hq:backup.store' => Shelf::hq()->put(self::backupOf($data), Backup::unpack($data), $data),
+            'hq:backup.list' => ['backups' => Shelf::hq()->list(self::backupOf($data))],
+            'hq:backup.get' => self::sendBackup(Shelf::hq()->get(self::backupOf($data), (string) ($data['id'] ?? ''))),
             'hq:login' => ['staff' => StaffLogins::check((string) ($data['email'] ?? ''), (string) ($data['password'] ?? ''))],
             'hq:feed.locations' => ['records' => Feeds::locations()],
             'hq:feed.staff' => ['records' => Feeds::staff()],
@@ -53,6 +66,22 @@ final class LinkApi
             ]),
             default => throw new InvalidArgumentException("Unknown link request $system:$action"),
         };
+    }
+
+    /** Which system's backups are meant. HQ's own are never sent over the link. */
+    private static function backupOf(array $data): string
+    {
+        $system = (string) ($data['system'] ?? '');
+        if ($system === 'hq' || ! in_array($system, Systems::ALL, true)) {
+            throw new InvalidArgumentException('Unknown system for a backup.');
+        }
+
+        return $system;
+    }
+
+    private static function sendBackup(array $backup): array
+    {
+        return ['data' => base64_encode($backup['gz']), 'sha256' => $backup['info']['sha256']];
     }
 
     /** Every handler is safe to run twice with the same event: the sender retries until it gets an answer. */

@@ -7,12 +7,12 @@ final class SystemNavigation
 {
     public static function groups(string $system): array
     {
-        return match ($system) {
+        return [...match ($system) {
             'hq' => ['Directory'],
             'procurement' => ['Buying', 'Suppliers'],
             'inventory' => ['Stock', 'Catalogue'],
             'sales' => ['Selling', 'Customers'],
             'accounting' => ['Suppliers', 'Running costs'],
-        };
+        }, 'Settings'];
     }
 }

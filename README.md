@@ -214,6 +214,8 @@ One route, `POST /link/{system}/{action}` (`routes/link.php`), with the header `
 | `feed.products` | Inventory | – | full list to copy |
 | `feed.suppliers` | Procurement | – | full list to copy |
 | `stock` | Inventory | `location_id` | units on hand per battery |
+| `backup.store`, `backup.list`, `backup.get` | HQ | `system`, and `data` + `sha256` or `id` | save, list or fetch a system's backup |
+| `backup.make` | every system except HQ | – | its whole database, compressed |
 | `event` | Inventory, Accounting | `event_id`, `kind`, `payload` | `ok` |
 
 ## Run it on the real database servers (Docker)
@@ -234,6 +236,20 @@ In Sales, **New sale** (first in the menu, and a button on the dashboard) takes 
 ## Dashboards
 
 Every system opens on a dashboard with its headline figures, charts and a list of work waiting (late deliveries, low stock, unpaid invoices, bills coming due). HQ shows live figures and charts from all five systems, fetched through the data link, so it still works when the systems run on different computers. If a system is offline, its card and charts say so.
+
+## Backup and recovery
+
+Every system has **Settings → Backup & recovery**, for admins (for example `sales@gmail.com`). The backups are kept at HQ.
+
+- **Back up now** sends a copy of the system's database to HQ. One is also made every day while `php artisan schedule:work` is running.
+- **Restore** fetches the chosen backup from HQ and replaces this system's data with it. The current data is saved on this computer first, as a "Before restore" copy, so a restore can be undone.
+- **Back up all systems** and **Download all** are on HQ's page. Keep a downloaded copy away from the HQ computer.
+
+HQ keeps the last 7 backups of each system, and always the newest "All systems" one. When HQ is off, a backup is saved on the system's own computer only, and can be restored from there.
+
+Restoring one system doesn't change the others, so they may no longer match. To keep all five in step, restore each one to the same "All systems" backup.
+
+Backups are files in `storage/app/private/backups/<system>/` on HQ, so there is no extra database table. To put a downloaded zip back on a new HQ computer, extract it into `storage/app/private/backups/`. Backups contain customer details and password hashes, and any computer with the `LINK_TOKEN` can ask HQ for them. They work with SQLite only for now.
 
 ## Run it on five computers
 
@@ -273,8 +289,9 @@ Each staff account belongs to one location (set in HQ → Staff). Cashiers work 
 
 | Command | What it does |
 |---|---|
-| `php artisan test` | Tests every screen and the full buy → receive → sell → bill flow, live tables, both kinds of sign-in, and a system being offline |
+| `php artisan test` | Tests every screen and the full buy → receive → sell → bill flow, live tables, both kinds of sign-in, backup and recovery, and a system being offline |
 | `php artisan autobattery:install --demo` | Sets up this computer's systems with the ready-made example business |
+| `php artisan autobattery:backup` | Backs up this computer's systems to HQ |
 | `php artisan autobattery:check` | Tests the link to every system |
 | `php artisan autobattery:install --fresh` | Deletes and recreates the databases of the systems on this computer |
 | `php artisan autobattery:demo` | Fills empty systems with about three months of made-up business, made through the real actions |

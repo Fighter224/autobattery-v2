@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Http;
  */
 final class Link
 {
-    public static function call(string $to, string $action, array $data = []): array
+    public static function call(string $to, string $action, array $data = [], ?int $timeout = null): array
     {
         if (in_array($to, config('autobattery.pretend_offline'), true)) {
             throw new LinkUnavailable(Systems::label($to).' is set to look offline (LINK_PRETEND_OFFLINE in .env).');
@@ -27,7 +27,7 @@ final class Link
         }
 
         try {
-            $response = Http::connectTimeout(3)->timeout(config('autobattery.link_timeout'))
+            $response = Http::connectTimeout(3)->timeout($timeout ?? config('autobattery.link_timeout'))
                 ->withToken((string) config('autobattery.link_token'))
                 ->acceptJson()
                 ->post(rtrim($base, '/')."/link/$to/$action", $data);

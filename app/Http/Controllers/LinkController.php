@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Backup\BackupFailed;
 use App\Link\LinkApi;
 use App\Support\Systems;
 use Illuminate\Http\JsonResponse;
@@ -19,7 +20,7 @@ class LinkController
 
         try {
             return response()->json(LinkApi::handle($system, $action, $request->all()));
-        } catch (InvalidArgumentException $e) {
+        } catch (InvalidArgumentException|BackupFailed $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
     }

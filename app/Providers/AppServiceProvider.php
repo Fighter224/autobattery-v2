@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Console\Commands\BackUpSystems;
 use App\Console\Commands\CheckLinks;
 use App\Console\Commands\Demo;
 use App\Console\Commands\Install;
@@ -18,7 +19,7 @@ class AppServiceProvider extends ServiceProvider
         Model::shouldBeStrict(! $this->app->isProduction());
         Auth::provider('staff', fn ($app, array $config) => new StaffLogins($app['hash'], $config['model'], $config['system']));
         if ($this->app->runningInConsole()) {
-            $this->commands([Install::class, Demo::class, SyncSystems::class, CheckLinks::class]);
+            $this->commands([Install::class, Demo::class, SyncSystems::class, CheckLinks::class, BackUpSystems::class]);
         }
     }
 }
