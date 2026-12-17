@@ -271,6 +271,45 @@ Backups are files in `storage/app/private/backups/<system>/` on HQ, so there is 
 5. Run `php artisan serve --host=0.0.0.0`, and `php artisan schedule:work` in a second terminal. Allow port 8000 through the firewall on the ZeroTier network. On Linux, use `PHP_CLI_SERVER_WORKERS=4 php artisan serve --host=0.0.0.0 --no-reload`, so HQ can answer others while its own dashboard is loading.
 6. Run `php artisan autobattery:check`. It tests the link to every system and says what is wrong.
 
+### Our ZeroTier test
+
+`.env.zerotier.example` already has the five addresses below, so nobody has to type them.
+
+| System | Laptop | ZT IP | `AUTOBATTERY_SYSTEMS=` and `DB_CONNECTION=` |
+|---|---|---|---|
+| HQ | Idris | 10.171.223.129 | `hq` |
+| Procurement | Huda | 10.171.223.171 | `procurement` |
+| Inventory | Anieys | 10.171.223.113 | `inventory` |
+| Sales | Wani | 10.171.223.77 | `sales` |
+| Accounting | Fares | 10.171.223.193 | `accounting` |
+
+On each laptop:
+
+1. Get the latest version and copy the file:
+
+   ```bash
+   git pull
+   php -r "copy('.env.zerotier.example', '.env');"
+   php artisan key:generate
+   ```
+
+2. In `.env`, change the two `CHANGE_ME` lines to your system (table above), and set `LINK_TOKEN=` to the token Idris sends you. The token is never put on GitHub.
+3. On Windows, make the ZeroTier network **Private** (Settings → Network & internet → the ZeroTier network), so the others can reach port 8000. Check with `ping 10.171.223.129`.
+4. Install in this order: HQ first, then Inventory and Procurement, then Sales and Accounting.
+
+   ```bash
+   php artisan autobattery:install --fresh --demo
+   ```
+
+5. Start the app in one terminal and the sync in a second:
+
+   ```bash
+   php artisan serve --host=0.0.0.0
+   php artisan schedule:work
+   ```
+
+6. When all five are running, run `php artisan autobattery:check`. Every line should say `OK`. A `timed out` line means that laptop's app isn't running, or its firewall blocks port 8000.
+
 The link uses plain HTTP, and HQ sign-ins send the password through it. Use it only on a private, encrypted network such as ZeroTier, or put HTTPS in front.
 
 To set up a database without the app, import its file from `database/sql/<mysql|postgresql|sqlserver>/<system>.sql` into an empty database.
