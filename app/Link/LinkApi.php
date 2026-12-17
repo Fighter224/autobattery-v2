@@ -24,7 +24,32 @@ use InvalidArgumentException;
  */
 final class LinkApi
 {
+    /**
+     * IDs cross between systems in small letters only. SQL Server gives them in capitals, and SQLite and PostgreSQL
+     * would take the same ID in capitals for a different record.
+     */
     public static function handle(string $system, string $action, array $data): array
+    {
+        return self::smallIds(self::answer($system, $action, self::smallIds($data)));
+    }
+
+    public static function smallIds(array $data): array
+    {
+        $out = [];
+        foreach ($data as $key => $value) {
+            $key = is_string($key) && self::isId($key) ? strtolower($key) : $key;
+            $out[$key] = is_array($value) ? self::smallIds($value) : (is_string($value) && self::isId($value) ? strtolower($value) : $value);
+        }
+
+        return $out;
+    }
+
+    private static function isId(string $value): bool
+    {
+        return strlen($value) === 36 && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $value) === 1;
+    }
+
+    private static function answer(string $system, string $action, array $data): array
     {
         if ($action === 'summary') {
             return Summary::for($system, $data['branch'] ?? null);

@@ -250,7 +250,9 @@ HQ keeps the last 7 backups of each system, and always the newest "All systems" 
 
 Restoring one system doesn't change the others, so they may no longer match. To keep all five in step, restore each one to the same "All systems" backup.
 
-Backups are files in `storage/app/private/backups/<system>/` on HQ, so there is no extra database table. To put a downloaded zip back on a new HQ computer, extract it into `storage/app/private/backups/`. Backups contain customer details and password hashes, and any computer with the `LINK_TOKEN` can ask HQ for them. They work with SQLite only for now.
+Backups are files in `storage/app/private/backups/<system>/` on HQ, so there is no extra database table. To put a downloaded zip back on a new HQ computer, extract it into `storage/app/private/backups/`. Backups contain customer details and password hashes, and any computer with the `LINK_TOKEN` can ask HQ for them.
+
+Backups work with every database: SQLite, SQL Server, MySQL and PostgreSQL. Whatever the system uses, the backup file is the same kind (a compressed SQLite file of every table), so it can be checked, downloaded and restored the same way. A restore puts back the rows only: the database's tables must already be there, made by `autobattery:install` at the same version. On SQL Server, a backup waits for people saving at that moment unless the database allows snapshot reads (`ALTER DATABASE autobattery_procurement SET ALLOW_SNAPSHOT_ISOLATION ON`).
 
 ## Run it on five computers
 
@@ -333,6 +335,7 @@ Each staff account belongs to one location (set in HQ → Staff). Cashiers work 
 | `php artisan autobattery:install --demo` | Sets up this computer's systems with the ready-made example business |
 | `php artisan autobattery:backup` | Backs up this computer's systems to HQ |
 | `php artisan autobattery:check` | Tests the link to every system |
+| `php artisan autobattery:move-from-sqlite` | After switching a system from SQLite to MySQL, PostgreSQL or SQL Server (and running `autobattery:install`), copies its data from the old SQLite file into the new database |
 | `php artisan autobattery:install --fresh` | Deletes and recreates the databases of the systems on this computer |
 | `php artisan autobattery:demo` | Fills empty systems with about three months of made-up business, made through the real actions |
 | `php artisan autobattery:sync` | Sends waiting events and refreshes the shared lists |

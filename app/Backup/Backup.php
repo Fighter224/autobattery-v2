@@ -7,6 +7,7 @@ use App\Link\LinkUnavailable;
 use App\Link\Refs;
 use App\Link\Sync;
 use App\Support\Systems;
+use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use PDO;
@@ -124,16 +125,20 @@ final class Backup
         return ! File::exists($file) || now()->subDay()->gte(File::get($file));
     }
 
-    /** The whole database as one compressed file. Safe while people are working. */
+    /**
+     * The whole database as one compressed SQLite file, whatever database the system uses, so every backup can be checked,
+     * downloaded and restored the same way. Safe while people are working.
+     */
     public static function snapshot(string $system): string
     {
         $db = DB::connection($system);
-        if ($db->getDriverName() !== 'sqlite') {
-            throw new BackupFailed(Systems::label($system).' uses '.$db->getDriverTitle().". Backup works with SQLite only for now; use that database server's own backup tool.");
-        }
         $file = self::tempFile();
         try {
-            $db->getPdo()->exec('VACUUM INTO '.$db->getPdo()->quote($file));
+            if ($db->getDriverName() === 'sqlite') {
+                $db->getPdo()->exec('VACUUM INTO '.$db->getPdo()->quote($file));
+            } else {
+                self::copyToFile($db, $file);
+            }
             $gz = gzencode(File::get($file), 6);
         } finally {
             File::delete($file);
@@ -178,6 +183,11 @@ final class Backup
     /** Copies the rows instead of swapping the file: other programs may have the database open. */
     private static function replace(string $system, string $file): void
     {
+        if (DB::connection($system)->getDriverName() !== 'sqlite') {
+            self::replaceOnServer(DB::connection($system), $file);
+
+            return;
+        }
         $pdo = DB::connection($system)->getPdo();
         $pdo->exec('ATTACH DATABASE '.$pdo->quote($file).' AS backup');
         try {
@@ -201,6 +211,156 @@ final class Backup
         } finally {
             $pdo->exec('DETACH DATABASE backup');
         }
+    }
+
+    /** SQL Server, MySQL or PostgreSQL: every table's rows, read in one transaction so they match, into a new SQLite file. */
+    private static function copyToFile(Connection $db, string $file): void
+    {
+        $out = new PDO("sqlite:$file", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $out->exec('PRAGMA journal_mode = OFF');
+        $out->exec('PRAGMA synchronous = OFF');
+        $out->beginTransaction();
+        $restore = self::readConsistently($db);
+        try {
+            foreach (self::serverTables($db, keepMigrations: true) as $table) {
+                $columns = array_column($db->getSchemaBuilder()->getColumns($table), 'name');
+                $quoted = implode(', ', array_map(fn ($c) => '"'.str_replace('"', '""', $c).'"', $columns));
+                // No column types: SQLite keeps each value exactly as the server gave it.
+                $out->exec("CREATE TABLE \"$table\" ($quoted)");
+                $insert = $out->prepare("INSERT INTO \"$table\" ($quoted) VALUES (".implode(', ', array_fill(0, count($columns), '?')).')');
+                $rows = $db->getPdo()->query('select '.implode(', ', array_map(fn ($c) => $db->getQueryGrammar()->wrap($c), $columns)).' from '.$db->getQueryGrammar()->wrapTable($table));
+                while (($row = $rows->fetch(PDO::FETCH_NUM)) !== false) {
+                    $insert->execute($row);
+                }
+                $rows->closeCursor();
+            }
+        } finally {
+            $restore();
+        }
+        $out->commit();
+        $out = null; // closes the file, so Windows lets us read and delete it
+    }
+
+    /** Starts a transaction that sees the data as it was at one moment. @return callable that ends it */
+    private static function readConsistently(Connection $db): callable
+    {
+        $pdo = $db->getPdo();
+        switch ($db->getDriverName()) {
+            case 'sqlsrv':
+                // SNAPSHOT does not hold up the people working; it needs ALLOW_SNAPSHOT_ISOLATION on the database.
+                $snapshot = (int) $pdo->query("select snapshot_isolation_state from sys.databases where name = db_name()")->fetchColumn() === 1;
+                $pdo->exec('SET TRANSACTION ISOLATION LEVEL '.($snapshot ? 'SNAPSHOT' : 'REPEATABLE READ'));
+                $pdo->beginTransaction();
+
+                return function () use ($pdo) {
+                    $pdo->rollBack();
+                    $pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+                };
+            case 'pgsql':
+                $pdo->beginTransaction();
+                $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+
+                return fn () => $pdo->rollBack();
+            default: // MySQL, MariaDB
+                $pdo->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+
+                return fn () => $pdo->exec('ROLLBACK');
+        }
+    }
+
+    /**
+     * SQL Server, MySQL or PostgreSQL: replaces every table's rows with the backup's, in one transaction. Tables are
+     * emptied children first and filled parents first, so the links between them hold at every step.
+     */
+    private static function replaceOnServer(Connection $db, string $file): void
+    {
+        $backup = new PDO("sqlite:$file", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $schema = $db->getSchemaBuilder();
+        $grammar = $db->getQueryGrammar();
+        $tables = self::parentsFirst($db, self::serverTables($db, keepMigrations: false));
+        try {
+            $db->transaction(function () use ($db, $backup, $schema, $grammar, $tables) {
+                foreach (array_reverse($tables) as $table) {
+                    $db->table($table)->delete();
+                }
+                foreach ($tables as $table) {
+                    $columns = $schema->getColumns($table);
+                    $names = array_column($columns, 'name');
+                    $serial = array_values(array_filter($columns, fn ($c) => $c['auto_increment']))[0]['name'] ?? null;
+                    $identity = $db->getDriverName() === 'sqlsrv' && $serial !== null;
+                    if ($identity) {
+                        // Not prepared: SQL Server would forget the setting when that one statement ends.
+                        $db->unprepared('SET IDENTITY_INSERT '.$grammar->wrapTable($table).' ON');
+                    }
+                    // SQL Server takes at most 2100 values and 1000 rows in one statement.
+                    $perInsert = max(1, min(1000, intdiv(2000, max(1, count($names)))));
+                    $rows = $backup->query('select '.implode(', ', array_map(fn ($c) => '"'.str_replace('"', '""', $c).'"', $names))." from \"$table\"");
+                    // PostgreSQL does not take 1 and 0 for true and false.
+                    $flags = array_keys(array_filter(array_combine($names, array_column($columns, 'type_name')), fn ($type) => in_array($type, ['bool', 'boolean'], true)));
+                    $chunk = [];
+                    while (($row = $rows->fetch(PDO::FETCH_NUM)) !== false) {
+                        $row = array_combine($names, $row);
+                        foreach ($flags as $flag) {
+                            $row[$flag] = $row[$flag] === null ? null : (bool) $row[$flag];
+                        }
+                        if ($db->getDriverName() === 'sqlsrv') {
+                            // One insert has one type per column: 187 in one row would turn 231.2 in the next into a whole
+                            // number. As text, each value is converted to its column's own type.
+                            $row = array_map(fn ($v) => is_int($v) || is_float($v) ? (string) $v : $v, $row);
+                        }
+                        $chunk[] = $row;
+                        if (count($chunk) === $perInsert) {
+                            $db->table($table)->insert($chunk);
+                            $chunk = [];
+                        }
+                    }
+                    if ($chunk !== []) {
+                        $db->table($table)->insert($chunk);
+                    }
+                    $rows->closeCursor();
+                    if ($identity) {
+                        $db->unprepared('SET IDENTITY_INSERT '.$grammar->wrapTable($table).' OFF');
+                    }
+                    if ($serial !== null && $db->getDriverName() === 'pgsql') {
+                        // Numbering carries on after the restored rows.
+                        $db->statement("select setval(pg_get_serial_sequence(?, ?), coalesce(max({$grammar->wrap($serial)}), 1), max({$grammar->wrap($serial)}) is not null) from {$grammar->wrapTable($table)}", [$table, $serial]);
+                    }
+                }
+            });
+        } finally {
+            $backup = null; // closes the file, so Windows lets us delete it
+        }
+    }
+
+    /** @return list<string> this database's own tables, without SKIP */
+    private static function serverTables(Connection $db, bool $keepMigrations): array
+    {
+        $schema = $db->getSchemaBuilder();
+        $skip = $keepMigrations ? array_diff(self::SKIP, ['migrations']) : self::SKIP;
+
+        return array_values(array_diff($schema->getTableListing($schema->getCurrentSchemaListing(), false), $skip));
+    }
+
+    /** @param list<string> $tables @return list<string> a table always after the tables its foreign keys point to */
+    private static function parentsFirst(Connection $db, array $tables): array
+    {
+        $needs = [];
+        foreach ($tables as $table) {
+            $needs[$table] = array_values(array_intersect(array_diff(array_column($db->getSchemaBuilder()->getForeignKeys($table), 'foreign_table'), [$table]), $tables));
+        }
+        $ordered = [];
+        while ($needs !== []) {
+            $ready = array_keys(array_filter($needs, fn ($parents) => array_diff($parents, $ordered) === []));
+            if ($ready === []) {
+                throw new BackupFailed('The tables point to each other in a circle, so they cannot be restored one by one. Nothing was changed.');
+            }
+            foreach ($ready as $table) {
+                $ordered[] = $table;
+                unset($needs[$table]);
+            }
+        }
+
+        return $ordered;
     }
 
     private static function sentMarker(string $system): string

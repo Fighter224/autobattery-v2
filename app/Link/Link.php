@@ -39,6 +39,6 @@ final class Link
             throw new LinkUnavailable(Systems::label($to).' answered '.$response->status().': '.mb_substr($response->body(), 0, 300));
         }
 
-        return $response->json() ?? [];
+        return LinkApi::smallIds($response->json() ?? []); // also when the other system runs an older version
     }
 }

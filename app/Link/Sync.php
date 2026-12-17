@@ -58,6 +58,13 @@ final class Sync
                     'active' => (bool) $r['active'], 'payload' => json_encode($r['payload']), 'synced_at' => now(),
                 ]);
             }
+            // Copies made while the owner sent IDs in capitals (SQL Server) are the same records again: drop them.
+            // (MySQL and SQL Server already see both as one ID.)
+            $twins = $db->table('link_references')->where(['source' => $source, 'entity_type' => $entity])->pluck('id')
+                ->filter(fn ($id) => $id !== strtolower($id) && in_array(strtolower($id), $ids, true));
+            if ($twins->isNotEmpty() && in_array($db->getDriverName(), ['sqlite', 'pgsql'], true)) {
+                $db->table('link_references')->whereIn('id', $twins->all())->delete();
+            }
             // Records the owner no longer lists are kept (old documents still point to them) but switched off.
             $db->table('link_references')->where(['source' => $source, 'entity_type' => $entity])
                 ->whereNotIn('id', $ids)->update(['active' => false]);
