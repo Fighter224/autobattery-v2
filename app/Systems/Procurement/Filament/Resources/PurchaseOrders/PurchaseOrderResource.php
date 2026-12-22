@@ -2,13 +2,14 @@
 
 namespace App\Systems\Procurement\Filament\Resources\PurchaseOrders;
 
+use App\Filament\SendToSystem;
 use App\Link\Refs;
 use App\Support\Act;
-use App\Support\Numbers;
-use App\Support\Staff;
 use App\Systems\Procurement\Actions\PurchaseOrders;
+use App\Systems\Procurement\Actions\SupplierPrices;
 use App\Systems\Procurement\Models\PurchaseOrder;
 use App\Systems\Procurement\Models\PurchaseOrderLine;
+use App\Systems\Procurement\Models\Receipt;
 use App\Systems\Procurement\Models\Supplier;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -21,9 +22,11 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
+use Filament\Infolists\Components\ViewEntry;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Grid;
-use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
@@ -46,7 +49,11 @@ class PurchaseOrderResource extends Resource
         return $schema->components([
             Grid::make(3)->columnSpanFull()->schema([
                 Select::make('supplier_id')->label('Supplier')->required()->searchable()
-                    ->options(fn () => Supplier::where('active', true)->orderBy('name')->pluck('name', 'id')),
+                    ->options(fn () => Supplier::where('active', true)->orderBy('name')->pluck('name', 'id'))
+                    // Products and costs come from this supplier's price list, so the supplier is fixed once the order is saved.
+                    ->disabled(fn (string $operation) => $operation === 'edit')->live()
+                    ->afterStateUpdated(fn (Get $get, Set $set) => $set('lines', collect($get('lines') ?? [])
+                        ->map(fn ($line) => array_merge($line, ['product_ref' => null, 'unit_cost' => null]))->all())),
                 Select::make('location_ref')->label('Deliver to')->required()->searchable()
                     ->options(fn () => Refs::options('procurement', 'location'))->helperText('Locations come from HQ.'),
                 DatePicker::make('expected_at')->label('Expected delivery'),
@@ -54,37 +61,41 @@ class PurchaseOrderResource extends Resource
             Repeater::make('lines')->relationship()->columnSpanFull()->label('Products')->minItems(1)->defaultItems(1)->columns(3)
                 ->schema([
                     Select::make('product_ref')->label('Product')->required()->searchable()
-                        ->options(fn () => Refs::options('procurement', 'product'))->distinct()->columnSpan(1),
+                        // An existing line keeps its product even if the supplier no longer lists it.
+                        ->options(fn (Get $get, ?PurchaseOrderLine $record) => SupplierPrices::productOptions($get('../../supplier_id'))
+                            + ($record?->product_ref ? [$record->product_ref => Refs::name('procurement', 'product', $record->product_ref)] : []))
+                        ->live()->afterStateUpdated(fn (Get $get, Set $set, $state) => $set('unit_cost', SupplierPrices::costFor($get('../../supplier_id'), $state)))
+                        ->distinct()->columnSpan(1),
                     TextInput::make('ordered_qty')->label('Quantity')->integer()->minValue(1)->required(),
-                    TextInput::make('unit_cost')->label('Unit cost')->numeric()->minValue(0)->prefix('RM')->required(),
-                ])->helperText('Products come from Inventory.'),
+                    // From the supplier's price list; checked again when the order is saved.
+                    TextInput::make('unit_cost')->label('Unit cost')->numeric()->prefix('RM')->disabled()->dehydrated()
+                        ->helperText('From the supplier\'s price list.'),
+                ])->helperText(fn (Get $get) => match (true) {
+                    ! $get('supplier_id') => 'Choose the supplier first. Products and costs come from its price list.',
+                    SupplierPrices::productOptions($get('supplier_id')) === [] => 'This supplier has no price list yet. Add its products and costs on the Suppliers page (Products & prices).',
+                    default => 'Only products on this supplier\'s price list are shown.',
+                }),
         ]);
     }
 
     public static function infolist(Schema $schema): Schema
     {
         return $schema->components([
-            Section::make()->columns(4)->schema([
-                TextEntry::make('po_number')->label('PO number'),
-                TextEntry::make('supplier.name')->label('Supplier'),
-                TextEntry::make('location_ref')->label('Deliver to')->formatStateUsing(fn ($state) => Refs::name('procurement', 'location', $state)),
-                TextEntry::make('status')->badge()->formatStateUsing(fn ($state) => PurchaseOrder::STATUSES[$state]),
-                TextEntry::make('ordered_at')->dateTime()->placeholder('Not ordered yet'),
-                TextEntry::make('expected_at')->date()->placeholder('—'),
-                TextEntry::make('total')->state(fn (PurchaseOrder $r) => Numbers::money($r->total())),
-                TextEntry::make('closed_reason')->label('Closed because')->placeholder('—'),
-            ]),
-            RepeatableEntry::make('lines')->label('Products')->columns(5)->schema([
-                TextEntry::make('product_ref')->label('Product')->formatStateUsing(fn ($state) => Refs::name('procurement', 'product', $state))->columnSpan(2),
-                TextEntry::make('ordered_qty')->label('Ordered'),
-                TextEntry::make('received_qty')->label('Received'),
-                TextEntry::make('unit_cost')->label('Unit cost')->money('MYR', locale: 'ms_MY'),
-            ]),
-            RepeatableEntry::make('receipts')->label('Deliveries')->columns(4)->placeholder('Nothing received yet.')->schema([
-                TextEntry::make('receipt_number')->label('Receipt'),
+            // The purchase order as it would look on paper, with a Print button.
+            ViewEntry::make('document')->hiddenLabel()->columnSpanFull()->view('documents.entry-purchase-order'),
+            // Goods received notes (GRN): made when Inventory receives a delivery at the location.
+            RepeatableEntry::make('receipts')->label('Deliveries (received in Inventory)')->columns(5)->placeholder('Nothing received yet.')->schema([
+                TextEntry::make('receipt_number')->label('GRN'),
                 TextEntry::make('supplier_document')->label('Supplier document'),
-                TextEntry::make('received_at')->dateTime(),
-                TextEntry::make('total_cost')->money('MYR', locale: 'ms_MY'),
+                TextEntry::make('received_at')->dateTime()->helperText(fn (Receipt $record) => $record->received_by_name ? 'By '.$record->received_by_name : null),
+                TextEntry::make('total_cost')->label('Good units')->money('MYR', locale: 'ms_MY'),
+                TextEntry::make('defective_cost')->label('Defective units')->money('MYR', locale: 'ms_MY'),
+                RepeatableEntry::make('lines')->hiddenLabel()->columnSpanFull()->columns(5)->schema([
+                    TextEntry::make('product_ref')->label('Product')->formatStateUsing(fn ($state) => Refs::name('procurement', 'product', $state))->columnSpan(2),
+                    TextEntry::make('good_qty')->label('Good'),
+                    TextEntry::make('defective_qty')->label('Defective'),
+                    TextEntry::make('defect_reason')->label('Defect')->placeholder('—'),
+                ]),
             ]),
         ]);
     }
@@ -102,18 +113,17 @@ class PurchaseOrderResource extends Resource
             TextColumn::make('total')->state(fn (PurchaseOrder $r) => $r->total())->money('MYR', locale: 'ms_MY')->alignEnd(),
             TextColumn::make('expected_at')->label('Expected')->date()->sortable()->placeholder('—'),
             TextColumn::make('created_at')->label('Created')->since()->sortable()->toggleable(isToggledHiddenByDefault: true),
-        ])->modifyQueryUsing(fn ($query) => $query->with(['lines', 'supplier']))
+        ])->modifyQueryUsing(fn ($query) => $query->with(['lines', 'supplier', 'receipts.lines']))
             ->filters([
                 SelectFilter::make('status')->options(PurchaseOrder::STATUSES),
                 SelectFilter::make('supplier_id')->label('Supplier')->relationship('supplier', 'name'),
             ])
             ->recordActions([
                 ViewAction::make(),
-                self::receiveAction(),
                 ActionGroup::make([
                     EditAction::make()->visible(fn (PurchaseOrder $r) => $r->status === 'draft'),
                     Action::make('order')->label('Mark as ordered')->icon('heroicon-o-paper-airplane')->requiresConfirmation()
-                        ->modalDescription('Confirm the order was sent to the supplier.')
+                        ->modalDescription('Confirm the order was sent to the supplier. Inventory at the delivery location will see it under "Deliveries to receive".')
                         ->visible(fn (PurchaseOrder $r) => $r->status === 'draft')
                         ->action(fn (PurchaseOrder $r) => Act::run(fn () => PurchaseOrders::markOrdered($r), 'Marked as ordered')),
                     Action::make('close')->label('Close (rest will not come)')->icon('heroicon-o-lock-closed')->color('warning')
@@ -123,29 +133,10 @@ class PurchaseOrderResource extends Resource
                     Action::make('cancel')->label('Cancel order')->icon('heroicon-o-x-circle')->color('danger')->requiresConfirmation()
                         ->visible(fn (PurchaseOrder $r) => in_array($r->status, ['draft', 'ordered'], true))
                         ->action(fn (PurchaseOrder $r) => Act::run(fn () => PurchaseOrders::cancel($r), 'Purchase order cancelled')),
+                    SendToSystem::make('procurement', fn (PurchaseOrder $r) => [$r->po_number.' · '.$r->supplier?->name,
+                        'purchase-orders?search='.urlencode($r->po_number), $r->location_ref]),
                 ]),
             ])->defaultSort('created_at', 'desc');
-    }
-
-    /** Record a delivery: Inventory adds the stock and Accounting gets the receipt to bill. */
-    private static function receiveAction(): Action
-    {
-        return Action::make('receive')->label('Receive goods')->icon('heroicon-o-inbox-arrow-down')->color('success')
-            ->visible(fn (PurchaseOrder $r) => in_array($r->status, ['ordered', 'partially_received'], true))
-            ->modalDescription('Stock is added in Inventory at the delivery location, and Accounting receives this delivery to bill.')
-            ->schema(fn (PurchaseOrder $record) => [
-                TextInput::make('supplier_document')->label('Supplier delivery order / invoice number')->required()->maxLength(100),
-                Section::make('Quantity received now')->columns(2)->schema(
-                    $record->lines->filter(fn (PurchaseOrderLine $l) => $l->outstanding() > 0)->map(fn (PurchaseOrderLine $l) => TextInput::make("quantities.$l->id")
-                        ->label(Refs::name('procurement', 'product', $l->product_ref))
-                        ->helperText("Still to come: {$l->outstanding()}")
-                        ->integer()->minValue(0)->maxValue($l->outstanding())->default($l->outstanding())->required())->values()->all()
-                ),
-            ])
-            ->action(fn (PurchaseOrder $r, array $data) => Act::run(
-                fn () => PurchaseOrders::receive($r, $data['quantities'] ?? [], $data['supplier_document'], Staff::id()),
-                'Goods received. Inventory and Accounting have been told.'
-            ));
     }
 
     public static function getPages(): array

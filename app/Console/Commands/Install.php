@@ -54,6 +54,8 @@ class Install extends Command
                 $this->line('  '.Systems::label($system).': '.$line);
             }
         }
+        // Today's reminders for the bell (low stock, bills due, unpaid invoices), so it is not empty until the next hour.
+        $this->callSilently('autobattery:notify-daily');
         $this->newLine();
         $this->components->info('Done. Open '.url('/').' and sign in with <system>@gmail.com / autobattery123 (for example hq@gmail.com).');
 

@@ -83,6 +83,32 @@ alter table `link_outbox` add index `link_outbox_status_next_attempt_at_index`(`
 
 alter table `link_outbox` add unique `link_outbox_event_id_unique`(`event_id`);
 
+create table `supplier_products` (`id` char(36) not null, `supplier_id` char(36) not null, `product_ref` char(36) not null, `unit_cost` decimal(14, 2) not null, `active` tinyint(1) not null default '1', `price_changed_at` timestamp null, `created_at` timestamp null, `updated_at` timestamp null, primary key (`id`)) default character set utf8mb4 collate 'utf8mb4_unicode_ci';
+
+alter table `supplier_products` add constraint `supplier_products_supplier_id_foreign` foreign key (`supplier_id`) references `suppliers` (`id`) on delete cascade;
+
+alter table `supplier_products` add unique `supplier_products_supplier_product`(`supplier_id`, `product_ref`);
+
+alter table `supplier_products` add index `supplier_products_product_ref_index`(`product_ref`);
+
+alter table `receipts` add `defective_cost` decimal(14, 2) not null default '0';
+
+alter table `receipts` add `received_by_name` varchar(150) null;
+
+create table `receipt_lines` (`id` char(36) not null, `receipt_id` char(36) not null, `purchase_order_line_id` char(36) not null, `product_ref` char(36) not null, `good_qty` int unsigned not null, `defective_qty` int unsigned not null default '0', `defect_reason` varchar(255) null, `unit_cost` decimal(14, 2) not null, `created_at` timestamp null, `updated_at` timestamp null, primary key (`id`)) default character set utf8mb4 collate 'utf8mb4_unicode_ci';
+
+alter table `receipt_lines` add constraint `receipt_lines_receipt_id_foreign` foreign key (`receipt_id`) references `receipts` (`id`) on delete cascade;
+
+alter table `receipt_lines` add constraint `receipt_lines_purchase_order_line_id_foreign` foreign key (`purchase_order_line_id`) references `purchase_order_lines` (`id`) on delete no action;
+
+alter table `receipt_lines` add unique `receipt_lines_receipt_line`(`receipt_id`, `purchase_order_line_id`);
+
+create table `notifications` (`id` char(36) not null, `type` varchar(255) not null, `notifiable_type` varchar(255) not null, `notifiable_id` bigint unsigned not null, `data` json not null, `read_at` timestamp null, `created_at` timestamp null, `updated_at` timestamp null, primary key (`id`)) default character set utf8mb4 collate 'utf8mb4_unicode_ci';
+
+alter table `notifications` add index `notifications_notifiable_type_notifiable_id_index`(`notifiable_type`, `notifiable_id`);
+
+alter table `notifications` add index `notifications_created_at_index`(`created_at`);
+
 insert into `migrations` (`migration`, `batch`) values ('0001_01_01_000000_create_users_table', 1);
 
 insert into `migrations` (`migration`, `batch`) values ('0001_01_01_000001_create_cache_table', 1);
@@ -90,6 +116,12 @@ insert into `migrations` (`migration`, `batch`) values ('0001_01_01_000001_creat
 insert into `migrations` (`migration`, `batch`) values ('0001_01_01_000002_create_jobs_table', 1);
 
 insert into `migrations` (`migration`, `batch`) values ('2026_12_10_100000_create_procurement_tables', 1);
+
+insert into `migrations` (`migration`, `batch`) values ('2026_12_22_110000_create_supplier_products_table', 1);
+
+insert into `migrations` (`migration`, `batch`) values ('2026_12_22_120000_create_receipt_lines_table', 1);
+
+insert into `migrations` (`migration`, `batch`) values ('2026_12_22_140000_create_notifications_table', 1);
 
 insert into `users` (`name`, `email`, `password`, `is_admin`, `role`, `active`, `staff_uuid`, `created_at`, `updated_at`) values ('Procurement admin', 'procurement@gmail.com', '$2y$12$NO5ut0VtTUTTrPIq.q1jOOC6lq5G/W52qy5XTUtqCMmQHMqBLVWCe', 1, 'admin', 1, NULL, '2026-12-10 09:00:00', '2026-12-10 09:00:00');
 

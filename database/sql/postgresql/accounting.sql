@@ -90,6 +90,22 @@ create index "link_outbox_status_next_attempt_at_index" on "link_outbox" ("statu
 
 alter table "link_outbox" add constraint "link_outbox_event_id_unique" unique ("event_id");
 
+alter table "supplier_bills" drop constraint if exists "supplier_bills_status_check";
+
+alter table "supplier_bills" add column "kind" varchar(20) not null default 'goods';
+
+alter table "supplier_payments" add column "proof_path" varchar(150) null;
+
+alter table "operating_expenses" add column "proof_path" varchar(150) null;
+
+create table "notifications" ("id" uuid not null, "type" varchar(255) not null, "notifiable_type" varchar(255) not null, "notifiable_id" bigint not null, "data" json not null, "read_at" timestamp(0) without time zone null, "created_at" timestamp(0) without time zone null, "updated_at" timestamp(0) without time zone null);
+
+create index "notifications_notifiable_type_notifiable_id_index" on "notifications" ("notifiable_type", "notifiable_id");
+
+create index "notifications_created_at_index" on "notifications" ("created_at");
+
+alter table "notifications" add primary key ("id");
+
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000000_create_users_table', 1);
 
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000001_create_cache_table', 1);
@@ -97,5 +113,11 @@ insert into "migrations" ("migration", "batch") values ('0001_01_01_000001_creat
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000002_create_jobs_table', 1);
 
 insert into "migrations" ("migration", "batch") values ('2026_12_10_100000_create_accounting_tables', 1);
+
+insert into "migrations" ("migration", "batch") values ('2026_12_22_120000_add_kind_to_supplier_bills', 1);
+
+insert into "migrations" ("migration", "batch") values ('2026_12_22_130000_add_proof_path_to_payments_and_expenses', 1);
+
+insert into "migrations" ("migration", "batch") values ('2026_12_22_140000_create_notifications_table', 1);
 
 insert into "users" ("name", "email", "password", "is_admin", "role", "active", "staff_uuid", "created_at", "updated_at") values ('Accounting admin', 'accounting@gmail.com', '$2y$12$NO5ut0VtTUTTrPIq.q1jOOC6lq5G/W52qy5XTUtqCMmQHMqBLVWCe', true, 'admin', true, NULL, '2026-12-10 09:00:00', '2026-12-10 09:00:00');

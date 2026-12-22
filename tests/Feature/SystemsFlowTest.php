@@ -11,10 +11,13 @@ use App\Models\Logins;
 use App\Systems\Accounting\Filament\Resources\SupplierBills\Pages\ManageSupplierBills;
 use App\Systems\Accounting\Models\SupplierBill;
 use App\Systems\Inventory\Actions\Transfers;
+use App\Systems\Inventory\Filament\Resources\IncomingOrders\Pages\ManageIncomingOrders;
+use App\Systems\Inventory\Models\IncomingOrder;
 use App\Systems\Inventory\Models\Product;
 use App\Systems\Inventory\Models\StockBalance;
 use App\Systems\Inventory\Models\StockMovement;
 use App\Systems\Inventory\Models\Transfer;
+use App\Systems\Procurement\Actions\SupplierPrices;
 use App\Systems\Procurement\Filament\Resources\PurchaseOrders\Pages\ManagePurchaseOrders;
 use App\Systems\Procurement\Models\PurchaseOrder;
 use App\Systems\Procurement\Models\Supplier;
@@ -83,6 +86,7 @@ class SystemsFlowTest extends TestCase
     public function test_buy_receive_sell_and_bill(): void
     {
         $supplier = Supplier::create(['name' => 'Amaron Malaysia', 'payment_terms_days' => 45]);
+        SupplierPrices::set($supplier, $this->product->id, 180);
 
         // Procurement: purchase order for the warehouse, through the screen.
         $this->login('procurement');
@@ -95,7 +99,14 @@ class SystemsFlowTest extends TestCase
 
         Livewire::test(ManagePurchaseOrders::class)
             ->callAction(TestAction::make('order')->table($po))
-            ->callAction(TestAction::make('receive')->table($po), ['supplier_document' => 'DO-5521', 'quantities' => [$line->id => 6]])
+            ->assertHasNoActionErrors();
+
+        // Inventory: the order waits at the warehouse; 6 arrive and are received there.
+        $this->login('inventory');
+        $incoming = IncomingOrder::findOrFail($po->id);
+        Livewire::test(ManageIncomingOrders::class)
+            ->callAction(TestAction::make('receive')->table($incoming), ['supplier_document' => 'DO-5521',
+                'lines' => [$line->id => ['good' => 6, 'defective' => 0, 'reason' => null]]])
             ->assertHasNoActionErrors();
         $this->assertSame('partially_received', $po->fresh()->status);
 
@@ -103,8 +114,9 @@ class SystemsFlowTest extends TestCase
         $balance = StockBalance::where(['location_ref' => self::WAREHOUSE, 'product_id' => $this->product->id])->firstOrFail();
         $this->assertSame(6, $balance->on_hand);
         $this->assertEquals(180, (float) $balance->avg_cost);
-        // Accounting got the receipt to bill.
+        // Accounting got the receipt, with its bill.
         $this->assertSame(1, Refs::query('accounting', 'receipt')->count());
+        $this->assertSame(1, SupplierBill::count());
 
         // Inventory: move 4 batteries to the branch.
         $transfer = Transfer::create(['transfer_number' => 'TRF-1', 'source_location_ref' => self::WAREHOUSE,
@@ -140,14 +152,11 @@ class SystemsFlowTest extends TestCase
         $this->assertSame(3, StockBalance::where(['location_ref' => $this->branch, 'product_id' => $this->product->id])->value('on_hand'));
         $this->assertSame(1, StockMovement::where(['movement_type' => 'sale', 'source_ref' => $invoice->id])->count());
 
-        // Accounting: bill the delivery, then pay it.
-        $receiptId = Refs::query('accounting', 'receipt')->value('id');
+        // Accounting: the delivery's bill is there already (RM 180 x 6, due in 45 days); pay it.
         $this->login('accounting');
-        Livewire::test(ManageSupplierBills::class)->callAction('create', [
-            'receipt_ref' => $receiptId, 'supplier_ref' => $supplier->id, 'bill_number' => 'AMR-889',
-            'bill_date' => today()->toDateString(), 'due_date' => today()->addDays(45)->toDateString(), 'amount' => 1080,
-        ])->assertHasNoActionErrors();
         $bill = SupplierBill::firstOrFail();
+        $this->assertSame(['DO-5521', '1080.00', 'unpaid'], [$bill->bill_number, $bill->amount, $bill->status]);
+        $this->assertSame(today()->addDays(45)->toDateString(), $bill->due_date->toDateString());
         Livewire::test(ManageSupplierBills::class)
             ->callAction(TestAction::make('pay')->table($bill), ['amount' => 1080, 'method' => 'transfer', 'paid_at' => today()->toDateString()])
             ->assertHasNoActionErrors();

@@ -2,6 +2,7 @@
 
 namespace App\Systems\Inventory\Filament\Resources\StockBalances;
 
+use App\Filament\SendToSystem;
 use App\Link\Refs;
 use App\Support\Act;
 use App\Support\Staff;
@@ -70,6 +71,8 @@ class StockBalanceResource extends Resource
                     ->fillForm(fn (StockBalance $r) => ['reorder_level' => $r->reorder_level])
                     ->schema([TextInput::make('reorder_level')->integer()->minValue(0)->required()->helperText('Shown as low stock at or below this number. 0 = no alert.')])
                     ->action(fn (StockBalance $r, array $data) => $r->update(['reorder_level' => $data['reorder_level']])),
+                SendToSystem::make('inventory', fn (StockBalance $r) => [$r->product?->sku.' at '.(Refs::name('inventory', 'location', $r->location_ref) ?? 'location')
+                    ." ({$r->on_hand} on hand)", 'stock-balances?search='.urlencode((string) $r->product?->sku), $r->location_ref]),
             ])->defaultSort('updated_at', 'desc');
     }
 

@@ -12,7 +12,8 @@
 $root = dirname(__DIR__);
 $source = rtrim($argv[1] ?? "$root/database", '/');
 $login = '/\b[a-z]+@gmail\.com$|@autobattery\.test$/';     // only made-up logins may end up in these files
-$skip = ['migrations', 'password_reset_tokens', 'sessions', 'cache', 'cache_locks', 'jobs', 'job_batches', 'failed_jobs'];
+$skip = ['migrations', 'password_reset_tokens', 'sessions', 'cache', 'cache_locks', 'jobs', 'job_batches', 'failed_jobs', 'backup_schedules'];
+// backup_schedules: its migration adds the starting rows (install --demo would add them twice); without rows HQ uses the same times.
 
 foreach (['mysql' => ['`', '`'], 'postgresql' => ['"', '"'], 'sqlserver' => ['[', ']']] as $engine => [$open, $close]) {
     $gap = $engine === 'sqlserver' ? "\nGO\n\n" : "\n\n";
@@ -30,7 +31,23 @@ foreach (['mysql' => ['`', '`'], 'postgresql' => ['"', '"'], 'sqlserver' => ['['
 
         // Parents before children, in the order the tables were made; users last (HQ users point to locations).
         $tables = $db->query("select name from sqlite_master where type = 'table' and name not like 'sqlite%' order by rowid")->fetchAll(PDO::FETCH_COLUMN);
-        $tables = array_diff($tables, $skip, ['users']);
+        $tables = array_values(array_diff($tables, $skip, ['users']));
+        // A table changed by a later migration is made again by SQLite and so listed late: move each parent before its children.
+        $sorted = $seen = [];
+        $add = function (string $table) use (&$add, &$sorted, &$seen, $db, $tables) {
+            if (isset($seen[$table])) {
+                return;             // added already, or being added (a table pointing to itself)
+            }
+            $seen[$table] = true;
+            foreach ($db->query("pragma foreign_key_list(\"$table\")")->fetchAll(PDO::FETCH_ASSOC) as $fk) {
+                if (in_array($fk['table'], $tables, true)) {
+                    $add($fk['table']);
+                }
+            }
+            $sorted[] = $table;
+        };
+        array_map($add, $tables);
+        $tables = $sorted;
         $rowsWritten = 0;
         foreach ([...$tables, 'users'] as $table) {
             $types = [];

@@ -7,6 +7,7 @@ use App\Filament\Pages\BackupRecovery;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Pages\LiveData;
 use App\Support\Systems;
+use Filament\Enums\DatabaseNotificationsPosition;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -66,6 +67,9 @@ abstract class SystemPanelProvider extends PanelProvider
             ->spa()
             ->unsavedChangesAlerts()
             ->globalSearchKeyBindings(['ctrl+k', 'command+k'])
+            // The bell with messages from this and the other systems (HQ has none). Checked every 30 seconds.
+            ->databaseNotifications($this->system !== 'hq', position: DatabaseNotificationsPosition::Topbar)
+            ->databaseNotificationsPolling('30s')
             ->navigationGroups(SystemNavigation::groups($this->system))
             ->renderHook(PanelsRenderHook::HEAD_END, fn () => new HtmlString(view('filament.theme', ['colour' => Systems::colour($this->system)])->render()))
             ->discoverResources(in: app_path("Systems/$ns/Filament/Resources"), for: "App\\Systems\\$ns\\Filament\\Resources")

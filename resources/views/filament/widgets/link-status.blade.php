@@ -15,7 +15,7 @@
                 @foreach ($feeds as $f)
                     <tr style="border-top:1px solid rgba(127,127,127,.2)">
                         <td style="padding:6px 8px">{{ $f['source'] }}</td>
-                        <td style="padding:6px 8px">{{ $f['feed'] }}</td>
+                        <td style="padding:6px 8px">{{ str_replace('_', ' ', $f['feed']) }}</td>
                         <td style="padding:6px 8px">{{ $f['count'] }}</td>
                         <td style="padding:6px 8px">{{ $f['last_success'] ?? 'never' }}</td>
                         <td style="padding:6px 8px;color:#e11d48">{{ $f['error'] }}</td>

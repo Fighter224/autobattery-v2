@@ -11,6 +11,7 @@ use App\Systems\Inventory\Models\StockBalance;
 use App\Systems\Inventory\Models\StockMovement;
 use App\Systems\Procurement\Models\PurchaseOrder;
 use App\Systems\Procurement\Models\Receipt;
+use App\Systems\Procurement\Models\ReceiptLine;
 use App\Systems\Procurement\Models\Supplier;
 use App\Systems\Sales\Models\Invoice;
 use App\Systems\Sales\Models\InvoiceItem;
@@ -26,7 +27,7 @@ final class Tables
     /** owner => table => title */
     public const ALL = [
         'hq' => ['locations' => 'Locations'],
-        'procurement' => ['purchase_orders' => 'Purchase orders', 'receipts' => 'Goods received', 'suppliers' => 'Suppliers'],
+        'procurement' => ['purchase_orders' => 'Purchase orders', 'receipts' => 'Goods received', 'receipt_lines' => 'Goods received per product', 'suppliers' => 'Suppliers'],
         'inventory' => ['stock' => 'Stock at every location', 'products' => 'Products and prices', 'movements' => 'Stock movements'],
         'sales' => ['invoices' => 'Invoices', 'items_sold' => 'Batteries sold'],
         'accounting' => ['bills' => 'Supplier bills', 'expenses' => 'Running costs'],
@@ -35,12 +36,17 @@ final class Tables
     /** Which tables each system's screen offers: what its staff need for their work. HQ sees every other system. */
     private const VIEWERS = [
         'procurement' => ['inventory' => ['stock', 'products'], 'sales' => ['items_sold'], 'hq' => ['locations']],
-        'inventory' => ['procurement' => ['purchase_orders'], 'sales' => ['items_sold'], 'hq' => ['locations']],
+        'inventory' => ['procurement' => ['purchase_orders', 'receipt_lines'], 'sales' => ['items_sold'], 'hq' => ['locations']],
         'sales' => ['inventory' => ['stock', 'products'], 'hq' => ['locations']],
-        'accounting' => ['procurement' => ['receipts', 'purchase_orders', 'suppliers'], 'sales' => ['invoices'], 'hq' => ['locations']],
+        'accounting' => ['procurement' => ['receipts', 'receipt_lines', 'purchase_orders', 'suppliers'], 'sales' => ['invoices'], 'hq' => ['locations']],
     ];
 
     private const PER_PAGE = 25;
+
+    /** "owner.table" => filter => column, value => allowed values. Only these filters are applied. */
+    private const FILTERS = [
+        'sales.invoices' => ['status' => ['status', ['issued', 'completed', 'cancelled']]],
+    ];
 
     /** @return array<string, string> "owner.table" => label, for the tables this system's screen offers */
     public static function offeredTo(string $viewer): array
@@ -57,12 +63,17 @@ final class Tables
     }
 
     /** One page of a table, answered by the system that owns it. */
-    public static function page(string $system, string $table, string $search = '', int $page = 1): array
+    public static function page(string $system, string $table, string $search = '', int $page = 1, array $filters = []): array
     {
         if (! isset(self::ALL[$system][$table])) {
             throw new InvalidArgumentException("Unknown table $system:$table");
         }
         [$query, $searchIn, $columns] = self::define($system, $table);
+        foreach (self::FILTERS["$system.$table"] ?? [] as $filter => [$column, $allowed]) {
+            if (in_array($filters[$filter] ?? null, $allowed, true)) {
+                $query->where($column, $filters[$filter]);
+            }
+        }
 
         $search = trim(mb_substr($search, 0, 100));
         if ($search !== '') {
@@ -116,7 +127,15 @@ final class Tables
                     'Receipt' => fn ($r) => $r->receipt_number, 'PO number' => fn ($r) => $r->purchaseOrder->po_number,
                     'Supplier' => fn ($r) => $r->purchaseOrder->supplier->name, 'Supplier document' => fn ($r) => $r->supplier_document,
                     'Delivered to' => fn ($r) => $place($r->purchaseOrder->location_ref), 'Received' => fn ($r) => $day($r->received_at),
-                    'Total (RM)' => fn ($r) => $money($r->total_cost),
+                    'Good units (RM)' => fn ($r) => $money($r->total_cost), 'Defective units (RM)' => fn ($r) => $money($r->defective_cost),
+                ]],
+            'procurement.receipt_lines' => [ReceiptLine::query()->with('receipt.purchaseOrder.supplier')
+                ->orderByDesc(Receipt::select('received_at')->whereColumn('receipts.id', 'receipt_lines.receipt_id'))->orderBy('id'),
+                ['receipt.receipt_number', 'receipt.supplier_document', 'receipt.purchaseOrder.po_number', 'defect_reason'], [
+                    'Receipt' => fn ($r) => $r->receipt->receipt_number, 'PO number' => fn ($r) => $r->receipt->purchaseOrder->po_number,
+                    'Supplier' => fn ($r) => $r->receipt->purchaseOrder->supplier->name, 'Received' => fn ($r) => $day($r->receipt->received_at),
+                    'Battery' => fn ($r) => Refs::name($system, 'product', $r->product_ref), 'Good' => fn ($r) => $r->good_qty,
+                    'Defective' => fn ($r) => $r->defective_qty, 'Defect' => fn ($r) => $r->defect_reason, 'Unit cost (RM)' => fn ($r) => $money($r->unit_cost),
                 ]],
             'procurement.suppliers' => [Supplier::query()->orderBy('name'), ['name', 'phone'], [
                 'Supplier' => fn ($r) => $r->name, 'Phone' => fn ($r) => $r->phone, 'Payment terms (days)' => fn ($r) => $r->payment_terms_days,

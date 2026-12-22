@@ -1,6 +1,6 @@
 @php($systems = array_filter(\App\Support\Systems::ALL, fn ($s) => $s !== $current && \App\Support\Systems::url($s)))
 @if ($systems)
-    <x-filament::dropdown placement="bottom-end">
+    <x-filament::dropdown placement="bottom-end" teleport>
         <x-slot name="trigger">
             <x-filament::button color="gray" size="sm" icon="heroicon-m-squares-2x2" outlined>Systems</x-filament::button>
         </x-slot>

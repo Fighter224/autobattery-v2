@@ -4,13 +4,15 @@ Five linked systems for a car battery business. Each system has its own database
 
 | System | Database | Business tables | What it does |
 |---|---|---|---|
-| HQ | PostgreSQL | locations, users | Locations and staff logins for every system; live figures from all systems |
-| Procurement | SQL Server | suppliers, purchase_orders, purchase_order_lines, receipts | Buying from suppliers and receiving goods |
-| Inventory | MySQL | products, stock_balances, stock_movements, transfers, transfer_lines | Products, stock at every location, transfers |
+| HQ | PostgreSQL | locations, users, backup_schedules | Locations and staff logins for every system; live figures from all systems; when each system backs up |
+| Procurement | SQL Server | suppliers, supplier_products, purchase_orders, purchase_order_lines, receipts, receipt_lines | Buying from suppliers at their listed prices; goods received notes (GRN) |
+| Inventory | MySQL | products, stock_balances, stock_movements, transfers, transfer_lines, incoming_orders, incoming_order_lines, deliveries, delivery_lines | Products, stock at every location, transfers, receiving deliveries |
 | Sales | MySQL | customers, vehicles, invoices, invoice_items, payments, warranties | Selling batteries at the branches |
-| Accounting | PostgreSQL | supplier_bills, supplier_payments, operating_expenses | Paying suppliers, running costs |
+| Accounting | PostgreSQL | supplier_bills, supplier_payments, operating_expenses | Paying suppliers, running costs, profit & loss |
 
-20 business tables in total. The ERD, with labelled relationships and business rules, is `docs/erd/AutoBattery-v2-ERD.drawio` (A1 landscape). A clean version without the rules is `docs/erd/AutoBattery-v2-ERD-Clean.drawio`. Open both with [draw.io](https://app.diagrams.net).
+27 business tables in total (HQ 3, Procurement 6, Inventory 9, Sales 6, Accounting 3). Procurement, Inventory, Sales and Accounting also have a `notifications` table for the bell, so 31 tables with those. Every system also has the app's own tables (`users`, `link_outbox`, `link_references` and so on), which are not counted here.
+
+The ERD, with labelled relationships and business rules, is `docs/erd/AutoBattery-v2-ERD.drawio` (A1 landscape). A clean version without the rules is `docs/erd/AutoBattery-v2-ERD-Clean.drawio`. Open both with [draw.io](https://app.diagrams.net). **The ERD drawings have not been updated yet** for the tables added in December (supplier price list, deliveries, GRN lines, defect bills, payment pictures, notifications, backup schedule). Every table and column added or changed since then is listed in [CHANGELOG-TABLES.md](CHANGELOG-TABLES.md).
 
 ## Try it on your own computer
 
@@ -32,6 +34,11 @@ php -m
 ```
 
 The last list must include `pdo_sqlite`, `intl` and `zip`. If one is missing, run `php --ini` to find your `php.ini`, remove the `;` in front of `extension=pdo_sqlite`, `extension=intl` or `extension=zip`, save, and open a new terminal.
+
+For pictures of payments (Sales and Accounting), two more things help. Both are optional:
+
+- `gd` in the list makes big phone photos smaller before they are saved. Without it, pictures are kept as they are. To turn it on, remove the `;` in front of `extension=gd`.
+- Phone photos are often 3 to 5 MB, but PHP accepts only 2 MB unless told. In `php.ini`, set `upload_max_filesize = 8M` and `post_max_size = 16M`. (The Docker setup already does both.)
 
 ### 2. Download the project
 
@@ -122,6 +129,7 @@ For the person who tests everything together. Skip step 3, so `.env` keeps all f
 | The home page lists all five systems, or the wrong one | Check the two lines in `.env` (step 3), restart `php artisan serve`, and run `php artisan autobattery:install --demo` |
 | "There is already data here" | Run `php artisan autobattery:install --fresh --demo` (this deletes all data and starts over) |
 | A change in `.env` does nothing | Stop `php artisan serve` and start it again |
+| A payment picture won't upload | Set `upload_max_filesize = 8M` and `post_max_size = 16M` in `php.ini` (step 1), then restart `php artisan serve` |
 
 ## Import the example data by hand
 
@@ -177,26 +185,39 @@ Copy `.env.example` to `.env` and fill in the database settings. It expects Post
 ## How the systems are linked
 
 ```
-            locations, staff logins
+            locations, staff logins, backup schedule
    HQ ───────────────────────────────▶ Procurement, Inventory, Sales, Accounting
             products and prices
    Inventory ────────────────────────▶ Procurement, Sales
             suppliers
    Procurement ──────────────────────▶ Accounting
-            goods received (event)
-   Procurement ──────────────────────▶ Inventory (stock goes up), Accounting (bill to record)
+            order sent / closed (events po.ordered, po.closed)
+   Procurement ──────────────────────▶ Inventory (delivery to expect)
+            delivery received, good and defective (event delivery.received)
+   Inventory ────────────────────────▶ Procurement (GRN made)
+            GRN posted (event receipt.posted)
+   Procurement ──────────────────────▶ Accounting (goods bill + defects record)
             invoice issued / cancelled (event)
    Sales ────────────────────────────▶ Inventory (stock goes down / back up)
+            pictures of payments (event proof.stored)
+   Sales, Accounting ────────────────▶ HQ (a copy of each)
+            messages for the bell (event notify)
+   Procurement, Inventory, Sales, Accounting ◀──▶ each other
+            sales and cost of sales figures, sales invoices (read live)
+   Sales, Inventory ─────────────────▶ Accounting (Reports)
             live figures
    every system ─────────────────────▶ HQ dashboard
             tables, read live
    every system ◀────────────────────▶ the systems that need them (Other systems (live))
 ```
 
-- **Shared lists** (locations, staff, products, suppliers) are copied into each system's `link_references` table, or into `users` for staff logins. Staff use the same email and password in every system they are allowed into, and HQ checks it when they sign in.
+- **Shared lists** (locations, staff, products, suppliers, the backup schedule) are copied into each system's `link_references` table, or into `users` for staff logins. Staff use the same email and password in every system they are allowed into, and HQ checks it when they sign in.
 - **Events** are saved in the sender's `link_outbox` table in the same transaction as the business change, then sent. If the other system is offline, the sale or delivery still goes through. The event waits and is sent by the next sync. Every event is safe to receive twice.
 - **Sync** runs every minute (`php artisan schedule:work`, or a cron job running `php artisan schedule:run`). Each dashboard also has a **Sync now** button.
 
+- **Deliveries**: Procurement tells Inventory what is coming, Inventory counts it in (good and defective), Procurement makes the GRN, and Accounting gets the bills. Each step is an event, so it waits if the next system is off. See [Deliveries and defects](#deliveries-and-defects).
+- **Pictures** of payments stay on the computer where they were taken, and a copy is sent to HQ. See [Pictures of payments](#pictures-of-payments).
+- **Notifications** between systems are events too (`notify`), so a message waits while the other system is off. HQ has no bell. See [Notifications](#notifications).
 - **Live tables**: **Other systems (live)** in every menu reads another system's table at that moment, and saves nothing. If the other system doesn't answer, it shows "Data can't be fetched" with a **Try again** button. `app/Link/Tables.php` sets which tables and columns are shared, and which systems are offered them.
 
 ### Link requests
@@ -206,17 +227,19 @@ One route, `POST /link/{system}/{action}` (`routes/link.php`), with the header `
 | Action | Answered by | Body | Returns |
 |---|---|---|---|
 | `ping` | every system | – | `ok` |
-| `table` | every system | `name`, `search`, `page` | one page (25 rows) of a live table |
+| `table` | every system | `name`, `search`, `page`, `filters` (optional) | one page (25 rows) of a live table |
 | `summary` | every system | `branch` (optional) | dashboard figures |
 | `report` | every system | `name`, `branch` (optional) | one dashboard chart |
+| `figures` | Sales, Inventory | `name`, `from`, `to`, `branch` (optional) | money figures for a period (sales, cost of sales, invoice totals), for Accounting's reports |
 | `login` | HQ | `email`, `password` | the staff record, or nothing if refused |
-| `feed.locations`, `feed.staff` | HQ | – | full list to copy |
+| `feed.locations`, `feed.staff`, `feed.backup_schedule` | HQ | – | full list to copy |
 | `feed.products` | Inventory | – | full list to copy |
 | `feed.suppliers` | Procurement | – | full list to copy |
 | `stock` | Inventory | `location_id` | units on hand per battery |
 | `backup.store`, `backup.list`, `backup.get` | HQ | `system`, and `data` + `sha256` or `id` | save, list or fetch a system's backup |
 | `backup.make` | every system except HQ | – | its whole database, compressed |
-| `event` | Inventory, Accounting | `event_id`, `kind`, `payload` | `ok` |
+| `proof.get` | Sales, Accounting, HQ | `path` | one picture of a payment (HQ answers from its copies) |
+| `event` | every system | `event_id`, `kind`, `payload` | `ok` |
 
 ## Run it on the real database servers (Docker)
 
@@ -233,6 +256,42 @@ Open http://localhost:8080. To look inside the databases with DBeaver, connect t
 
 In Sales, **New sale** (first in the menu, and a button on the dashboard) takes the cashier through three steps: customer (or walk-in) → batteries → payment. The battery list shows each battery's price and how many are in stock at the branch, asked live from Inventory. **Complete sale** records the invoice, takes the batteries out of stock, records the payment and works out the change. A fleet or workshop customer can pay later; their invoice stays open under Invoices until it is paid. If Inventory is offline, the sale still goes through, and the stock change is sent when the link is back.
 
+## Deliveries and defects
+
+1. **Procurement** makes a purchase order. The products and their costs come from the supplier's price list (see below). **Mark as ordered** sends it to Inventory.
+2. **Inventory → Deliveries to receive** lists what is coming to each location. When the lorry arrives, **Receive** asks for the supplier's delivery order or invoice number and, for each battery, how many are good and how many are defective (with a reason). Only the good ones go into stock. A delivery can come in parts.
+3. **Procurement → Receipts** gets the goods received note (GRN) by itself, with the good and defective units and who received them. Defective units are still owed, so the order stays "partly received" until replacements come, or until Procurement uses **Close (rest will not come)**.
+4. **Accounting → Supplier bills** gets two bills by itself: one for the good units, to pay by the supplier's payment terms, and one "Record" bill for the defective units. The record is never paid and is not counted in what is owed. It is there to show the supplier what was sent back. There is no "New supplier bill" button: every bill comes from a delivery. Opening either bill shows both on one page, like a paper bill, with a Print button.
+
+Each step tells the next system through the bell.
+
+## Supplier price list
+
+In Procurement, **Suppliers → Products & prices** lists the batteries a supplier sells and what each costs. A purchase order offers only that supplier's batteries, and takes the cost from the list. Changing a price later doesn't change orders already made. A warning is shown (but it can still be saved) when a cost is zero or not below the selling price.
+
+## Profit & loss and Sales invoices
+
+Accounting has **Reports → Profit & loss**: sales (from Sales), cost of the batteries sold (from Inventory), and running costs (Accounting's own), for any dates and any branch. The figures are asked live through the data link and nothing is saved. If Sales or Inventory doesn't answer, the page says which, and shows no net profit rather than a wrong one. Supplier bills are left out on purpose: stock counts as a cost when it is sold, not when it is bought.
+
+**Reports → Sales invoices** reads the invoices from Sales live, with a tab for each status (issued invoices are the ones customers still owe), totals for each status, and a search.
+
+## Pictures of payments
+
+For e-wallet and bank transfer payments, Sales asks for a picture (a screenshot or a photo of the receipt) instead of typing a reference number. The reference number is still there, but optional. For card payments, a picture of the slip is optional; cash needs none. Accounting can add a picture to supplier payments and running costs.
+
+**View picture** opens it. Pictures are saved on the system's own computer, under `storage/app/private/proofs/`, and a copy is sent to HQ. If the computer's files are lost, a restore from **Backup & recovery** brings the pictures back from HQ. JPG, PNG and WebP up to 5 MB are accepted; with PHP's `gd` they are made smaller (at most 1600 px), which also removes the photo's location data.
+
+## Notifications
+
+Procurement, Inventory, Sales and Accounting have a bell at the top. It shows:
+
+- the steps of a delivery (order coming, delivery received, bills made),
+- a running cost waiting for a manager,
+- low stock at a location, supplier bills due within 3 days, and invoices unpaid for 30 days (checked every hour, at most once a day each),
+- messages from staff: **Send to another system** on a purchase order, stock balance, invoice or supplier bill writes a short message to another system, with a link back to that record.
+
+Each message has an **Open** button that goes to the record, in the same system or in another one (using the addresses in `.env`). Messages for another system wait in the outbox while it is off. Messages older than 30 days are deleted. HQ has no bell.
+
 ## Dashboards
 
 Every system opens on a dashboard with its headline figures, charts and a list of work waiting (late deliveries, low stock, unpaid invoices, bills coming due). HQ shows live figures and charts from all five systems, fetched through the data link, so it still works when the systems run on different computers. If a system is offline, its card and charts say so.
@@ -241,18 +300,28 @@ Every system opens on a dashboard with its headline figures, charts and a list o
 
 Every system has **Settings → Backup & recovery**, for admins (for example `sales@gmail.com`). The backups are kept at HQ.
 
-- **Back up now** sends a copy of the system's database to HQ. One is also made every day while `php artisan schedule:work` is running.
+- **Back up now** sends a copy of the system's database to HQ. Backups are also made at the times set at HQ (see [Backup schedule](#backup-schedule)) while `php artisan schedule:work` is running.
 - **Restore** fetches the chosen backup from HQ and replaces this system's data with it. The current data is saved on this computer first, as a "Before restore" copy, so a restore can be undone.
 - **Download** saves one backup as a file, for example on a USB drive. **Upload a backup file** restores from such a file, and works without HQ. A file from another system or another version is refused.
 - HQ's page also lists every backup file by date and time, with filters, and warns when a system has had no backup for 2 days. **Back up all systems** and **Download all** are there too. Keep a downloaded copy away from the HQ computer.
 
-HQ keeps the last 7 backups of each system, and always the newest "All systems" one. When HQ is off, a backup is saved on the system's own computer only, and can be restored from there or from a downloaded file.
+HQ deletes a system's backups after the number of days set in the schedule (7 at first), but always keeps its newest one, and the newest "All systems" one. When HQ is off, a backup is saved on the system's own computer only, and can be restored from there or from a downloaded file.
 
 Restoring one system doesn't change the others, so they may no longer match. To keep all five in step, restore each one to the same "All systems" backup.
 
-Backups are files in `storage/app/private/backups/<system>/` on HQ, so there is no extra database table. To put a downloaded zip back on a new HQ computer, extract it into `storage/app/private/backups/`. Backups contain customer details and password hashes, and any computer with the `LINK_TOKEN` can ask HQ for them.
+Backups are files in `storage/app/private/backups/<system>/` on HQ; only the schedule is kept in a table (`backup_schedules`). To put a downloaded zip back on a new HQ computer, extract it into `storage/app/private/backups/`. Backups contain customer details and password hashes, and any computer with the `LINK_TOKEN` can ask HQ for them.
 
 Backups work with every database: SQLite, SQL Server, MySQL and PostgreSQL. Whatever the system uses, the backup file is the same kind (a compressed SQLite file of every table), so it can be checked, downloaded and restored the same way. A restore puts back the rows only: the database's tables must already be there, made by `autobattery:install` at the same version. On SQL Server, a backup waits for people saving at that moment unless the database allows snapshot reads (`ALTER DATABASE autobattery_procurement SET ALLOW_SNAPSHOT_ISOLATION ON`).
+
+### Backup schedule
+
+On HQ's **Backup & recovery** page, **Change schedule** sets:
+
+- **Backups a day**: 1 to 4, and the time of each (for example 09:00 and 17:00).
+- **Keep backups for**: how many days HQ keeps the files (1 to 90).
+- **Own times for** a system, if one should back up at other times. The others follow the default.
+
+The schedule is shared with every system through the link. A computer that was off at a backup time backs up as soon as it is on again. Each system's card shows its last and next backup, and **Missed** when a backup time passed without one. The check runs every minute with `php artisan schedule:work`.
 
 ## Run it on five computers
 
@@ -331,7 +400,7 @@ Each staff account belongs to one location (set in HQ → Staff). Cashiers work 
 
 | Command | What it does |
 |---|---|
-| `php artisan test` | Tests every screen and the full buy → receive → sell → bill flow, live tables, both kinds of sign-in, backup and recovery, and a system being offline |
+| `php artisan test` | Tests every screen and the full buy → receive (good and defective) → sell → bill flow, price lists, profit & loss, payment pictures, notifications, live tables, both kinds of sign-in, backup and recovery with the schedule, and a system being offline |
 | `php artisan autobattery:install --demo` | Sets up this computer's systems with the ready-made example business |
 | `php artisan autobattery:backup` | Backs up this computer's systems to HQ |
 | `php artisan autobattery:check` | Tests the link to every system |
@@ -339,11 +408,12 @@ Each staff account belongs to one location (set in HQ → Staff). Cashiers work 
 | `php artisan autobattery:install --fresh` | Deletes and recreates the databases of the systems on this computer |
 | `php artisan autobattery:demo` | Fills empty systems with about three months of made-up business, made through the real actions |
 | `php artisan autobattery:sync` | Sends waiting events and refreshes the shared lists |
+| `php artisan autobattery:notify-daily` | Makes today's low stock, bills due and unpaid invoice messages (runs every hour by itself) |
 | `php scripts/build-sql.php` | Rebuilds `database/sql/` from the migrations (no database server needed) |
 | `php scripts/build-demo-sql.php` | Rebuilds `database/sql/*/demo/` from SQLite databases filled by `autobattery:demo` |
 | `python3 scripts/build-erd.py` | Rebuilds the ERD from `database/sql/mysql/` |
 | `python3 scripts/build-erd-clean.py` | Rebuilds the clean ERD (takes about a minute) |
 
-Rerun the build scripts after changing a migration, so the SQL files and the ERD stay the same as the database.
+Rerun the build scripts after changing a migration, so the SQL files stay the same as the database. (The ERD drawings were not rebuilt for the December tables: see [CHANGELOG-TABLES.md](CHANGELOG-TABLES.md).)
 
 Code layout: `app/Systems/<System>/` (models, business actions, screens), `app/Link/` (data link), `database/migrations/<system>/`, `database/starter/` (starting data).

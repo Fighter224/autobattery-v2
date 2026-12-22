@@ -2,9 +2,12 @@
 
 namespace App\Systems\Sales\Filament\Resources\Invoices;
 
+use App\Filament\ProofPicture;
+use App\Filament\SendToSystem;
 use App\Link\Refs;
 use App\Support\Act;
 use App\Support\Numbers;
+use App\Support\Proofs;
 use App\Support\Staff;
 use App\Systems\Sales\Actions\Invoices;
 use App\Systems\Sales\Filament\Resources\Customers\CustomerResource;
@@ -18,6 +21,7 @@ use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
+use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
@@ -25,9 +29,9 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
+use Filament\Infolists\Components\ViewEntry;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Grid;
-use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
@@ -102,28 +106,15 @@ class InvoiceResource extends Resource
     public static function infolist(Schema $schema): Schema
     {
         return $schema->components([
-            Section::make()->columns(4)->schema([
-                TextEntry::make('invoice_number')->label('Invoice'),
-                TextEntry::make('customer.name')->label('Customer'),
-                TextEntry::make('vehicle.plate_number')->label('Vehicle')->placeholder('Counter sale'),
-                TextEntry::make('location_ref')->label('Branch')->formatStateUsing(fn ($state) => Refs::name('sales', 'location', $state)),
-                TextEntry::make('status')->badge()->formatStateUsing(fn ($state) => Invoice::STATUSES[$state]),
-                TextEntry::make('issued_at')->dateTime()->placeholder('Not issued'),
-                TextEntry::make('net_total')->label('Total')->money('MYR', locale: 'ms_MY'),
-                TextEntry::make('balance')->label('Still to pay')->state(fn (Invoice $r) => $r->balance())->money('MYR', locale: 'ms_MY'),
-            ]),
-            RepeatableEntry::make('items')->columns(6)->schema([
-                TextEntry::make('description')->label('Battery')->columnSpan(2),
-                TextEntry::make('quantity')->label('Qty'),
-                TextEntry::make('unit_price')->label('Price')->money('MYR', locale: 'ms_MY'),
-                TextEntry::make('net_amount')->label('Amount')->money('MYR', locale: 'ms_MY'),
-                TextEntry::make('warranty_expires_at')->label('Warranty until')->date()->placeholder(fn ($record) => $record->warranty?->name ?? 'No warranty'),
-            ]),
-            RepeatableEntry::make('payments')->columns(4)->placeholder('No payments yet.')->schema([
+            // The invoice as it would look on paper, with a Print button.
+            ViewEntry::make('document')->hiddenLabel()->columnSpanFull()->view('documents.entry-invoice'),
+            RepeatableEntry::make('payments')->label('Payments and pictures')->columns(5)->placeholder('No payments yet.')->schema([
                 TextEntry::make('paid_at')->dateTime(),
                 TextEntry::make('method')->formatStateUsing(fn ($state) => Payment::METHODS[$state]),
                 TextEntry::make('reference_no')->label('Reference')->placeholder('—'),
                 TextEntry::make('amount')->money('MYR', locale: 'ms_MY'),
+                TextEntry::make('proof_path')->label('Picture')->state(fn (Payment $record) => $record->proof_path ? 'Added' : '—')
+                    ->suffixAction(fn () => self::pictureAction()), // a new button for each payment
             ]),
         ]);
     }
@@ -165,12 +156,14 @@ class InvoiceResource extends Resource
                         Select::make('method')->options(Payment::METHODS)->required()->live()->native(false),
                         TextInput::make('tendered')->label('Cash received')->numeric()->prefix('RM')->visible(fn (Get $get) => $get('method') === 'cash')
                             ->helperText('Optional. Used to work out the change.'),
-                        TextInput::make('reference_no')->label('Reference')->maxLength(100)->visible(fn (Get $get) => $get('method') !== 'cash'),
+                        self::referenceField(),
+                        self::proofField(),
                     ])
                     ->action(function (Invoice $r, array $data) {
                         $tendered = filled($data['tendered'] ?? null) ? (float) $data['tendered'] : null;
                         $change = $tendered !== null ? $tendered - (float) $data['amount'] : 0;
-                        Act::run(fn () => Invoices::pay($r, (float) $data['amount'], $data['method'], $data['reference_no'] ?? null, $tendered, Staff::id()),
+                        Act::run(fn () => Proofs::with('sales', $data['method'] === 'cash' ? null : ($data['proof'] ?? null),
+                            fn (?string $proof) => Invoices::pay($r, (float) $data['amount'], $data['method'], $data['reference_no'] ?? null, $tendered, Staff::id(), $proof)),
                             'Payment recorded'.($change > 0 ? '. Change: '.Numbers::money($change) : ''));
                     }),
                 Action::make('complete')->label('Complete')->icon('heroicon-o-check-badge')->color('success')->requiresConfirmation()
@@ -183,8 +176,39 @@ class InvoiceResource extends Resource
                         ->modalDescription('If the invoice was issued, Inventory puts the batteries back into stock.')
                         ->visible(fn (Invoice $r) => in_array($r->status, ['draft', 'issued'], true) && (float) $r->paid_total == 0.0)
                         ->action(fn (Invoice $r) => Act::run(fn () => Invoices::cancel($r), 'Invoice cancelled')),
+                    SendToSystem::make('sales', fn (Invoice $r) => [$r->invoice_number.' · '.$r->customer?->name,
+                        'invoices?search='.urlencode($r->invoice_number), $r->location_ref]),
                 ]),
             ])->defaultSort('created_at', 'desc');
+    }
+
+    /** Optional for e-wallet and bank transfer, where the picture is the proof. Warns when the number was used before. */
+    public static function referenceField(): TextInput
+    {
+        return TextInput::make('reference_no')->maxLength(100)->live(onBlur: true)
+            ->label(fn (Get $get) => in_array($get('method'), Payment::NEEDS_PICTURE, true) ? 'Reference no. (optional)' : 'Reference (card slip no.)')
+            ->visible(fn (Get $get) => filled($get('method')) && $get('method') !== 'cash')
+            ->hint(fn (?string $state) => ($used = Invoices::referenceUsed($state)) ? "Already used for invoice $used. Check it is not the same payment." : null)
+            ->hintColor('warning')->hintIcon(fn (?string $state) => Invoices::referenceUsed($state) ? 'heroicon-m-exclamation-triangle' : null);
+    }
+
+    /** Needed for e-wallet and bank transfer, optional for card, not asked for cash. */
+    public static function proofField(?\Closure $paysNow = null): FileUpload
+    {
+        $paysNow ??= fn () => true;
+
+        return ProofPicture::upload()
+            ->visible(fn (Get $get) => filled($get('method')) && $get('method') !== 'cash' && $paysNow($get))
+            ->required(fn (Get $get) => in_array($get('method'), Payment::NEEDS_PICTURE, true) && $paysNow($get))
+            ->label(fn (Get $get) => $get('method') === 'card' ? 'Picture of the card slip (optional)' : 'Picture of the payment (screenshot or receipt)');
+    }
+
+    /** Opens a payment's picture; says why when there is none. */
+    public static function pictureAction(): Action
+    {
+        return ProofPicture::action(fn (Payment $p) => in_array($p->method, Payment::NEEDS_PICTURE, true)
+            ? 'No picture (recorded before pictures were added)' : 'No picture was added.')
+            ->visible(fn (?Payment $record) => $record && ($record->proof_path || $record->method !== 'cash'));
     }
 
     public static function getPages(): array

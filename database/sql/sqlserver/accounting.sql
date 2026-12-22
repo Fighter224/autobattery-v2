@@ -139,6 +139,33 @@ GO
 create unique index "link_outbox_event_id_unique" on "link_outbox" ("event_id");
 GO
 
+declare @sql nvarchar(max) = N'';
+                select @sql = @sql + N'alter table ' + quotename(object_name(parent_object_id)) + N' drop constraint ' + quotename(name) + N';'
+                from sys.check_constraints where parent_object_id = object_id(N'supplier_bills') and col_name(parent_object_id, parent_column_id) = N'status';
+                exec sp_executesql @sql;
+GO
+
+alter table "supplier_bills" add "kind" nvarchar(20) not null default 'goods';
+GO
+
+alter table "supplier_payments" add "proof_path" nvarchar(150) null;
+GO
+
+alter table "operating_expenses" add "proof_path" nvarchar(150) null;
+GO
+
+create table "notifications" ("id" uniqueidentifier not null, "type" nvarchar(255) not null, "notifiable_type" nvarchar(255) not null, "notifiable_id" bigint not null, "data" nvarchar(max) not null, "read_at" datetime null, "created_at" datetime null, "updated_at" datetime null);
+GO
+
+create index "notifications_notifiable_type_notifiable_id_index" on "notifications" ("notifiable_type", "notifiable_id");
+GO
+
+create index "notifications_created_at_index" on "notifications" ("created_at");
+GO
+
+alter table "notifications" add constraint "notifications_id_primary" primary key ("id");
+GO
+
 insert into [migrations] ([migration], [batch]) values (N'0001_01_01_000000_create_users_table', 1);
 GO
 
@@ -149,6 +176,15 @@ insert into [migrations] ([migration], [batch]) values (N'0001_01_01_000002_crea
 GO
 
 insert into [migrations] ([migration], [batch]) values (N'2026_12_10_100000_create_accounting_tables', 1);
+GO
+
+insert into [migrations] ([migration], [batch]) values (N'2026_12_22_120000_add_kind_to_supplier_bills', 1);
+GO
+
+insert into [migrations] ([migration], [batch]) values (N'2026_12_22_130000_add_proof_path_to_payments_and_expenses', 1);
+GO
+
+insert into [migrations] ([migration], [batch]) values (N'2026_12_22_140000_create_notifications_table', 1);
 GO
 
 insert into [users] ([name], [email], [password], [is_admin], [role], [active], [staff_uuid], [created_at], [updated_at]) values (N'Accounting admin', N'accounting@gmail.com', N'$2y$12$NO5ut0VtTUTTrPIq.q1jOOC6lq5G/W52qy5XTUtqCMmQHMqBLVWCe', 1, N'admin', 1, NULL, N'2026-12-10 09:00:00', N'2026-12-10 09:00:00');

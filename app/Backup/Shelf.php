@@ -3,6 +3,7 @@
 namespace App\Backup;
 
 use App\Support\Systems;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 
@@ -13,14 +14,15 @@ use Illuminate\Support\Str;
  */
 final class Shelf
 {
-    private const KEEP = 7;
+    /** Copies kept on a computer besides the "before restore" ones. */
+    private const KEEP_HERE = 7;
 
-    private function __construct(private readonly string $folder) {}
+    private function __construct(private readonly string $folder, private readonly bool $atHq = false) {}
 
     /** The backups HQ keeps for every system. */
     public static function hq(): self
     {
-        return new self(storage_path('app/private/backups'));
+        return new self(storage_path('app/private/backups'), atHq: true);
     }
 
     /** Copies kept on this computer: the latest backup, and the data as it was before a restore. */
@@ -67,13 +69,28 @@ final class Shelf
         return ['info' => $info, 'gz' => File::get($file)];
     }
 
-    /** Keeps the newest seven, and always the newest one made of all systems together. */
-    private function prune(string $system): void
+    /** Bytes used by one system's backups. */
+    public function bytes(string $system): int
+    {
+        return array_sum(array_column($this->list($system), 'size'));
+    }
+
+    /**
+     * HQ keeps every backup from the last N days (N set at HQ for each system), and always the newest one and the newest
+     * one made of all systems together. A computer keeps its newest seven, and every "before restore" copy from those
+     * days, so a restore can always be undone.
+     */
+    public function prune(string $system): void
     {
         $all = $this->list($system);
+        $days = $this->atHq ? Schedule::keepDaysAtHq($system) : (Schedule::of($system)['keep_days'] ?? Schedule::FALLBACK_KEEP_DAYS);
+        $since = now()->subDays($days);
         $together = collect($all)->firstWhere('kind', 'all systems')['id'] ?? null;
-        foreach (array_slice($all, self::KEEP) as $old) {
-            if ($old['id'] !== $together) {
+        foreach ($all as $n => $old) {
+            $recent = Carbon::parse($old['made_at'])->gte($since);
+            $keep = $n === 0 || $old['id'] === $together
+                || ($this->atHq ? $recent : ($n < self::KEEP_HERE || ($recent && $old['kind'] === 'before restore')));
+            if (! $keep) {
                 File::delete([$this->folderOf($system)."/{$old['id']}.json", $this->folderOf($system)."/{$old['id']}.sqlite.gz"]);
             }
         }

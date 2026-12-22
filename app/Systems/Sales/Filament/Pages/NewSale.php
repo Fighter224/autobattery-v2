@@ -5,6 +5,7 @@ namespace App\Systems\Sales\Filament\Pages;
 use App\Link\Refs;
 use App\Support\Act;
 use App\Support\Numbers;
+use App\Support\Proofs;
 use App\Support\Staff;
 use App\Systems\Sales\Actions\CounterSale;
 use App\Systems\Sales\Filament\Resources\Customers\CustomerResource;
@@ -129,10 +130,10 @@ class NewSale extends Page
                     TextEntry::make('change')->label('Change to give')->weight('bold')->color('success')
                         ->visible(fn (Get $get) => $get('method') === 'cash' && ! $get('pay_later'))
                         ->state(fn (Get $get) => filled($get('tendered')) ? Numbers::money(max(0, (float) $get('tendered') - self::total($get('items')))) : '—'),
-                    TextInput::make('reference_no')->label('Reference (card slip, transfer or e-wallet no.)')
-                        ->visible(fn (Get $get) => $get('method') !== 'cash'),
+                    InvoiceResource::referenceField(),
+                    InvoiceResource::proofField(fn (Get $get) => ! $get('pay_later') || (float) $get('amount') > 0)->columnSpan(2),
                     Toggle::make('pay_later')->label('Customer pays later (fleet or workshop account)')->live()->inline(false)->columnSpanFull(),
-                    TextInput::make('amount')->label('Paid now (0 if nothing)')->numeric()->minValue(0)->prefix('RM')->default(0)
+                    TextInput::make('amount')->label('Paid now (0 if nothing)')->numeric()->minValue(0)->prefix('RM')->default(0)->live(onBlur: true)
                         ->visible(fn (Get $get) => (bool) $get('pay_later')),
                     Textarea::make('notes')->rows(2)->columnSpanFull(),
                 ]),
@@ -158,7 +159,11 @@ class NewSale extends Page
             return;
         }
         try {
-            $invoice = Act::run(fn () => CounterSale::complete($data, Staff::id()), 'Sale recorded');
+            // The picture is kept only when money is taken now, by a method other than cash.
+            $paysNow = ! ($data['pay_later'] ?? false) || (float) ($data['amount'] ?? 0) > 0;
+            $proof = $paysNow && ($data['method'] ?? 'cash') !== 'cash' ? ($data['proof'] ?? null) : null;
+            $invoice = Act::run(fn () => Proofs::with('sales', $proof,
+                fn (?string $path) => CounterSale::complete(['proof_path' => $path] + $data, Staff::id())), 'Sale recorded');
         } catch (Halt) {
             return;
         }

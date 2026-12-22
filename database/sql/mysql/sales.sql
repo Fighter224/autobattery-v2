@@ -97,6 +97,14 @@ alter table `link_outbox` add index `link_outbox_status_next_attempt_at_index`(`
 
 alter table `link_outbox` add unique `link_outbox_event_id_unique`(`event_id`);
 
+alter table `payments` add `proof_path` varchar(150) null;
+
+create table `notifications` (`id` char(36) not null, `type` varchar(255) not null, `notifiable_type` varchar(255) not null, `notifiable_id` bigint unsigned not null, `data` json not null, `read_at` timestamp null, `created_at` timestamp null, `updated_at` timestamp null, primary key (`id`)) default character set utf8mb4 collate 'utf8mb4_unicode_ci';
+
+alter table `notifications` add index `notifications_notifiable_type_notifiable_id_index`(`notifiable_type`, `notifiable_id`);
+
+alter table `notifications` add index `notifications_created_at_index`(`created_at`);
+
 insert into `migrations` (`migration`, `batch`) values ('0001_01_01_000000_create_users_table', 1);
 
 insert into `migrations` (`migration`, `batch`) values ('0001_01_01_000001_create_cache_table', 1);
@@ -104,6 +112,10 @@ insert into `migrations` (`migration`, `batch`) values ('0001_01_01_000001_creat
 insert into `migrations` (`migration`, `batch`) values ('0001_01_01_000002_create_jobs_table', 1);
 
 insert into `migrations` (`migration`, `batch`) values ('2026_12_10_100000_create_sales_tables', 1);
+
+insert into `migrations` (`migration`, `batch`) values ('2026_12_22_130000_add_proof_path_to_payments', 1);
+
+insert into `migrations` (`migration`, `batch`) values ('2026_12_22_140000_create_notifications_table', 1);
 
 insert into `warranties` (`active`, `battery_brand`, `created_at`, `duration_months`, `id`, `max_mileage_km`, `name`, `terms`, `updated_at`) values (1, 'Varta', '2026-11-30 19:02:56', 6, '10df3c0a-2435-47ba-a2cb-784cd1f07542', 25000, 'Varta - Diesel', '6 months or 25,000 km, whichever comes first. Diesel vehicles.', '2026-11-30 19:02:56'), (1, 'Tuflong', '2026-11-30 19:02:56', 15, '2cd60b06-d36b-4483-beaa-28e12a4d5142', 30000, 'Tuflong - Petrol', '15 months or 30,000 km, whichever comes first. Petrol vehicles.', '2026-11-30 19:02:56'), (1, 'Amaron', '2026-11-30 19:02:56', 8, '368d6b62-791c-449f-8fad-514d55877e42', 25000, 'Durocom - Diesel', '8 months or 25,000 km, whichever comes first. Diesel vehicles.', '2026-11-30 19:02:56'), (1, 'Amaron', '2026-11-30 19:02:56', 12, '64ad9d51-27e7-485c-b13e-fc0e5e181571', 30000, 'Durocom PRO MAX - Diesel', '12 months or 30,000 km, whichever comes first. Diesel vehicles.', '2026-11-30 19:02:56'), (1, 'Amaron', '2026-11-30 19:02:56', 24, '7c8390b3-f49a-4b60-a0d4-d4d66422af5e', 35000, 'Durocom PRO MAX - Petrol', '24 months or 35,000 km, whichever comes first. Petrol vehicles.', '2026-11-30 19:02:56'), (1, 'Amaron', '2026-11-30 19:02:56', 12, '8404935d-1b50-462a-80db-6d5c0ad8b6ed', 25000, 'Durocom LITE - Petrol', '12 months or 25,000 km, whichever comes first. Petrol vehicles.', '2026-11-30 19:02:56'), (1, 'Tuflong', '2026-11-30 19:02:56', 6, '908107db-5a50-4209-a4f4-28dbb0662af7', 25000, 'Tuflong - Diesel', '6 months or 25,000 km, whichever comes first. Diesel vehicles.', '2026-11-30 19:02:56'), (1, 'Amaron', '2026-11-30 19:02:56', 12, '91da5d99-cbb6-477c-a848-b11758bdf73c', 25000, 'Amaron - Petrol', '12 months or 25,000 km, whichever comes first. Petrol vehicles.', '2026-11-30 19:02:56'), (1, 'Amaron', '2026-11-30 19:02:56', 6, 'cc413ff4-778a-4228-a541-9a9c29839bc9', 25000, 'Amaron - Diesel', '6 months or 25,000 km, whichever comes first. Diesel vehicles.', '2026-11-30 19:02:56'), (1, 'Amaron', '2026-11-30 19:02:56', 6, 'dcbfe48d-0441-45bb-86d7-a68f32f22451', 25000, 'Durocom LITE - Diesel', '6 months or 25,000 km, whichever comes first. Diesel vehicles.', '2026-11-30 19:02:56'), (1, 'Varta', '2026-11-30 19:02:56', 12, 'f2b7ca63-4a77-4fc4-9f73-d2efcdf69c41', 25000, 'Varta - Petrol', '12 months or 25,000 km, whichever comes first. Petrol vehicles.', '2026-11-30 19:02:56'), (1, 'Amaron', '2026-11-30 19:02:56', 18, 'f2d91520-f3e7-4ce4-aceb-05f5adb236c1', 30000, 'Durocom - Petrol', '18 months or 30,000 km, whichever comes first. Petrol vehicles.', '2026-11-30 19:02:56');
 

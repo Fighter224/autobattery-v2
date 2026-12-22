@@ -12,10 +12,10 @@ final class Sync
     /** system => [source system, feed, entity type (null = staff logins)] */
     public const SUBSCRIPTIONS = [
         'hq' => [],
-        'procurement' => [['hq', 'locations', 'location'], ['hq', 'staff', null], ['inventory', 'products', 'product']],
-        'inventory' => [['hq', 'locations', 'location'], ['hq', 'staff', null]],
-        'sales' => [['hq', 'locations', 'location'], ['hq', 'staff', null], ['inventory', 'products', 'product']],
-        'accounting' => [['hq', 'locations', 'location'], ['hq', 'staff', null], ['procurement', 'suppliers', 'supplier']],
+        'procurement' => [['hq', 'locations', 'location'], ['hq', 'staff', null], ['inventory', 'products', 'product'], ['hq', 'backup_schedule', 'backup_schedule']],
+        'inventory' => [['hq', 'locations', 'location'], ['hq', 'staff', null], ['hq', 'backup_schedule', 'backup_schedule']],
+        'sales' => [['hq', 'locations', 'location'], ['hq', 'staff', null], ['inventory', 'products', 'product'], ['hq', 'backup_schedule', 'backup_schedule']],
+        'accounting' => [['hq', 'locations', 'location'], ['hq', 'staff', null], ['procurement', 'suppliers', 'supplier'], ['hq', 'backup_schedule', 'backup_schedule']],
     ];
 
     /** @return list<string> one line per step, for the screen or the console */

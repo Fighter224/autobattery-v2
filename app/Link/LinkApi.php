@@ -4,9 +4,14 @@ namespace App\Link;
 
 use App\Backup\Backup;
 use App\Backup\Shelf;
+use App\Support\Alerts;
+use App\Support\Notices;
+use App\Support\Proofs;
 use App\Support\Systems;
 use App\Systems\Accounting\Actions\ReceiptsToBill;
+use App\Systems\Inventory\Actions\Deliveries;
 use App\Systems\Inventory\Actions\StockLedger;
+use App\Systems\Procurement\Actions\PurchaseOrders;
 use InvalidArgumentException;
 
 /**
@@ -16,10 +21,13 @@ use InvalidArgumentException;
  *   event        an event sent from another system's outbox
  *   summary      headline figures for the HQ dashboard
  *   report       figures for one dashboard chart (see Reports)
+ *   figures      money figures for a date range, for another system's report (see Figures)
  *   table        one page of a table, to show live in another system (see Tables)
  *   login        checks an email and password (HQ), when an HQ account signs in to another system
  *   backup.*     HQ keeps the other systems' backups (store, list, get); every other system can send its own (make)
+ *   proof.get    a picture of a payment or receipt (Sales, Accounting, or HQ's copy)
  *   ping         answers ok, to test the link
+ *   event notify a message for the bell of Procurement, Inventory, Sales or Accounting (see Notices)
  *   stock        units on hand of every battery at one location (Inventory), for the sales screen
  */
 final class LinkApi
@@ -59,7 +67,11 @@ final class LinkApi
         }
 
         if ($action === 'table') {
-            return Tables::page($system, (string) ($data['name'] ?? ''), (string) ($data['search'] ?? ''), (int) ($data['page'] ?? 1));
+            return Tables::page($system, (string) ($data['name'] ?? ''), (string) ($data['search'] ?? ''), (int) ($data['page'] ?? 1),
+                (array) ($data['filters'] ?? []));
+        }
+        if ($action === 'figures') {
+            return Figures::run($system, (string) ($data['name'] ?? ''), $data);
         }
         if ($action === 'ping') {
             return ['ok' => true, 'system' => $system];
@@ -78,17 +90,41 @@ final class LinkApi
             'hq:login' => ['staff' => StaffLogins::check((string) ($data['email'] ?? ''), (string) ($data['password'] ?? ''))],
             'hq:feed.locations' => ['records' => Feeds::locations()],
             'hq:feed.staff' => ['records' => Feeds::staff()],
+            'hq:feed.backup_schedule' => ['records' => Feeds::backupSchedules()],
             'inventory:feed.products' => ['records' => Feeds::products()],
             'procurement:feed.suppliers' => ['records' => Feeds::suppliers()],
             'inventory:stock' => ['on_hand' => StockLedger::onHand((string) ($data['location_id'] ?? ''))],
             'inventory:event' => self::event($data, [
+                'po.ordered' => function (array $p) {
+                    Deliveries::expect($p);
+                    Alerts::poOrdered($p);
+                },
+                'po.closed' => fn (array $p) => Deliveries::close($p),
+                // Before deliveries were received in Inventory, Procurement sent the stock to add; kept for events still waiting.
                 'receipt.posted' => fn (array $p) => StockLedger::receiveGoods($p),
                 'invoice.issued' => fn (array $p) => StockLedger::sell($p),
                 'invoice.cancelled' => fn (array $p) => StockLedger::returnSale($p),
+                'notify' => fn (array $p) => Notices::receive('inventory', $p),
+            ]),
+            'procurement:event' => self::event($data, [
+                'delivery.received' => function (array $p) {
+                    PurchaseOrders::recordDelivery($p);
+                    Alerts::deliveryReceived($p);
+                },
+                'notify' => fn (array $p) => Notices::receive('procurement', $p),
             ]),
             'accounting:event' => self::event($data, [
-                'receipt.posted' => fn (array $p) => ReceiptsToBill::store($p),
+                'receipt.posted' => function (array $p) {
+                    ReceiptsToBill::store($p);
+                    Alerts::billsMade($p);
+                },
+                'notify' => fn (array $p) => Notices::receive('accounting', $p),
             ]),
+            // Messages for the bell (see Notices).
+            'sales:event' => self::event($data, ['notify' => fn (array $p) => Notices::receive('sales', $p)]),
+            // Pictures of payments: HQ keeps a copy of each; the owner or HQ sends one back when asked.
+            'hq:event' => self::event($data, ['proof.stored' => fn (array $p) => Proofs::keepAtHq($p)]),
+            'hq:proof.get', 'sales:proof.get', 'accounting:proof.get' => Proofs::answer($system, $data),
             default => throw new InvalidArgumentException("Unknown link request $system:$action"),
         };
     }

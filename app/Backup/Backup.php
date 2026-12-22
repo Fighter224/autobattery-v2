@@ -6,8 +6,10 @@ use App\Link\Link;
 use App\Link\LinkUnavailable;
 use App\Link\Refs;
 use App\Link\Sync;
+use App\Support\Proofs;
 use App\Support\Systems;
 use Illuminate\Database\Connection;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use PDO;
@@ -69,9 +71,10 @@ final class Backup
     }
 
     /** Puts back one version, from HQ or from the copies on this computer. */
-    public static function restore(string $system, string $id, bool $fromHere, string $by): void
+    /** @return array{back: int, missing: int, hq_off: bool} pictures brought back from HQ (see apply) */
+    public static function restore(string $system, string $id, bool $fromHere, string $by): array
     {
-        self::apply($system, self::fetch($system, $id, $fromHere), $by);
+        return self::apply($system, self::fetch($system, $id, $fromHere), $by);
     }
 
     /** One backup file, checked against its fingerprint. HQ reads its own folder; the others ask HQ. */
@@ -95,7 +98,7 @@ final class Backup
      * Puts back the data in a backup file: one fetched above, or one the admin uploaded. The current data is saved here
      * first, and everything is replaced in one transaction: if anything goes wrong, nothing has changed.
      */
-    public static function apply(string $system, string $gz, string $by): void
+    public static function apply(string $system, string $gz, string $by): array
     {
         $sqlite = @gzdecode($gz);
         if ($sqlite === false) {
@@ -115,14 +118,39 @@ final class Backup
         // Bring the copied lists and staff logins up to date again. When the others are off, the next sync does it.
         Refs::forget();
         Sync::run($system);
+
+        // Payment and receipt pictures the restored data points to, but this computer no longer has: HQ keeps copies.
+        return Proofs::bringBack($system);
     }
 
-    /** True when the last backup that reached HQ is a day old, or there is none. */
+    /** "3 pictures brought back from HQ." for the screen, or null when there was nothing to bring back. */
+    public static function picturesNote(array $pictures): ?string
+    {
+        $count = fn (int $n) => $n === 1 ? '1 picture' : "$n pictures";
+        $notes = array_filter([
+            $pictures['back'] ? $count($pictures['back']).' brought back from HQ.' : null,
+            $pictures['missing'] ? $count($pictures['missing']).($pictures['hq_off']
+                ? " not brought back: HQ can't be reached. Each one is fetched from HQ when it is opened."
+                : ' not found at HQ either.') : null,
+        ]);
+
+        return $notes ? implode(' ', $notes) : null;
+    }
+
+    /**
+     * True when a backup time set at HQ has passed and no backup reached HQ since then. After the computer was off for
+     * several backup times, only the latest counts: one catch-up backup. Until HQ's schedule is known: once a day.
+     */
     public static function due(string $system): bool
     {
         $file = self::sentMarker($system);
+        if (! File::exists($file)) {
+            return true;
+        }
+        $sent = Carbon::parse(trim(File::get($file)));
+        $schedule = Schedule::of($system);
 
-        return ! File::exists($file) || now()->subDay()->gte(File::get($file));
+        return $schedule === null ? now()->subDay()->gte($sent) : $sent->lt(Schedule::lastSlot($schedule['times']));
     }
 
     /**

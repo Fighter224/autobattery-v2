@@ -1,6 +1,7 @@
 @php
     $when = fn (array $b) => \Illuminate\Support\Carbon::parse($b['made_at'])->format('d M Y, H:i:s');
     $size = fn (array $b) => number_format($b['size'] / 1024).' KB';
+    $mb = fn (int $bytes) => number_format($bytes / 1048576, 1).' MB';
     $cell = 'padding:8px';
     $line = 'border-top:1px solid rgba(127,127,127,.2)';
 @endphp
@@ -24,14 +25,29 @@
     </x-filament::section>
 
     @if ($latest)
-        <x-filament::section heading="Last backup of each system" description="Each system restores its own data, from its own Backup & recovery page.">
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">
+        <x-filament::section heading="Backup schedule" description="Each system backs itself up at these times and restores its own data, from its own Backup & recovery page.">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px">
+                <span style="font-size:.9rem">Space used at HQ: <strong>{{ $mb($totalBytes) }}</strong></span>
+                {{ $this->scheduleAction }}
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
                 @foreach ($latest as $name => $last)
-                    <div style="border:1px solid rgba(127,127,127,.25);border-radius:10px;padding:12px 14px">
-                        <strong>{{ \App\Support\Systems::label($name) }}</strong>
-                        <div style="font-size:.9rem">{{ $last['info'] ? $when($last['info']) : 'Never backed up' }}</div>
-                        @if ($last['late'])
-                            <div style="font-size:.85rem;color:#9f1239;margin-top:4px">No backup in the last 2 days. Check that its computer is on.</div>
+                    <div style="border:1px solid {{ $last['missed'] ? 'rgba(159,18,57,.5)' : 'rgba(127,127,127,.25)' }};border-radius:10px;padding:12px 14px">
+                        <div style="display:flex;justify-content:space-between;gap:8px">
+                            <strong>{{ \App\Support\Systems::label($name) }}</strong>
+                            @if ($last['missed'])
+                                <span style="font-size:.8rem;font-weight:600;color:#fff;background:#9f1239;border-radius:6px;padding:1px 8px">Missed</span>
+                            @endif
+                        </div>
+                        <div style="font-size:.85rem;color:#52525b;margin-bottom:6px">{{ $last['plan'] }}</div>
+                        <div style="font-size:.9rem">Last: {{ $last['info'] ? $when($last['info']) : 'Never backed up' }}</div>
+                        <div style="font-size:.9rem">Next: {{ $last['next'] }}</div>
+                        <div style="font-size:.85rem;color:#52525b">{{ $mb($last['bytes']) }} at HQ</div>
+                        @if ($last['pictures'] !== null)
+                            <div style="font-size:.85rem;color:#52525b">{{ number_format($last['pictures']) }} {{ $last['pictures'] === 1 ? 'picture' : 'pictures' }} of payments and receipts at HQ</div>
+                        @endif
+                        @if ($last['missed'])
+                            <div style="font-size:.85rem;color:#9f1239;margin-top:4px">A backup time passed without a backup. Check that its computer is on and can reach HQ.</div>
                         @endif
                     </div>
                 @endforeach

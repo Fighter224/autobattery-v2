@@ -11,6 +11,9 @@ class Payment extends SystemModel
 
     public const METHODS = ['cash' => 'Cash', 'card' => 'Card', 'transfer' => 'Bank transfer', 'ewallet' => 'E-wallet'];
 
+    /** Methods where staff must add a picture (screenshot or receipt) when taking the payment on screen. */
+    public const NEEDS_PICTURE = ['transfer', 'ewallet'];
+
     protected function casts(): array
     {
         return ['amount' => 'decimal:2', 'tendered' => 'decimal:2', 'paid_at' => 'datetime'];

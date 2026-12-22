@@ -6,6 +6,7 @@ use App\Link\Refs;
 use App\Systems\Procurement\Models\Receipt;
 use Filament\Resources\Resource;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\Filter;
 use Filament\Tables\Table;
 
 class ReceiptResource extends Resource
@@ -35,9 +36,14 @@ class ReceiptResource extends Resource
             TextColumn::make('purchaseOrder.supplier.name')->label('Supplier'),
             TextColumn::make('purchaseOrder.location_ref')->label('Delivered to')->formatStateUsing(fn ($state) => Refs::name('procurement', 'location', $state)),
             TextColumn::make('supplier_document')->label('Supplier document')->searchable(),
-            TextColumn::make('total_cost')->label('Value')->money('MYR', locale: 'ms_MY')->alignEnd(),
+            TextColumn::make('total_cost')->label('Good units')->money('MYR', locale: 'ms_MY')->alignEnd(),
+            TextColumn::make('defective_cost')->label('Defective units')->money('MYR', locale: 'ms_MY')->alignEnd()
+                ->color(fn ($state) => (float) $state > 0 ? 'danger' : null),
             TextColumn::make('received_at')->dateTime()->sortable(),
-        ])->modifyQueryUsing(fn ($query) => $query->with('purchaseOrder.supplier'))->defaultSort('received_at', 'desc');
+            TextColumn::make('received_by_name')->label('Received by')->placeholder('—')->toggleable(),
+        ])->modifyQueryUsing(fn ($query) => $query->with('purchaseOrder.supplier'))
+            ->filters([Filter::make('defects')->label('With defective units')->query(fn ($query) => $query->where('defective_cost', '>', 0))])
+            ->defaultSort('received_at', 'desc');
     }
 
     public static function getPages(): array

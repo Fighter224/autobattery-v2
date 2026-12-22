@@ -2,6 +2,7 @@
 
 namespace App\Link;
 
+use App\Backup\Schedule;
 use App\Models\Logins\HqUser;
 use App\Systems\Hq\Models\Location;
 use App\Systems\Inventory\Models\Product;
@@ -46,5 +47,11 @@ final class Feeds
             'id' => $s->id, 'code' => null, 'name' => $s->name, 'active' => $s->active,
             'payload' => ['phone' => $s->phone, 'email' => $s->email, 'payment_terms_days' => $s->payment_terms_days],
         ])->all();
+    }
+
+    /** When each system backs itself up and how long HQ keeps the files (set at HQ). */
+    public static function backupSchedules(): array
+    {
+        return Schedule::feed();
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Systems\Procurement\Filament\Resources\Suppliers;
 
 use App\Systems\Procurement\Models\Supplier;
+use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -46,13 +47,18 @@ class SupplierResource extends Resource
             TextColumn::make('phone')->placeholder('—'),
             TextColumn::make('email')->placeholder('—'),
             TextColumn::make('payment_terms_days')->label('Terms')->suffix(' days')->placeholder('—')->alignEnd(),
+            TextColumn::make('products_count')->counts(['products' => fn ($q) => $q->where('active', true)])->label('Products')->alignEnd(),
             TextColumn::make('purchase_orders_count')->counts('purchaseOrders')->label('Orders')->alignEnd(),
             IconColumn::make('active')->boolean(),
-        ])->filters([TernaryFilter::make('active')])->recordActions([EditAction::make()])->defaultSort('name');
+        ])->filters([TernaryFilter::make('active')])->recordActions([
+            Action::make('prices')->label('Products & prices')->icon('heroicon-o-tag')
+                ->url(fn (Supplier $r) => self::getUrl('prices', ['record' => $r])),
+            EditAction::make(),
+        ])->defaultSort('name');
     }
 
     public static function getPages(): array
     {
-        return ['index' => Pages\ManageSuppliers::route('/')];
+        return ['index' => Pages\ManageSuppliers::route('/'), 'prices' => Pages\ManageSupplierProducts::route('/{record}/prices')];
     }
 }

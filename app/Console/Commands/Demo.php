@@ -5,17 +5,21 @@ namespace App\Console\Commands;
 use App\Link\Refs;
 use App\Link\Sync;
 use App\Models\Logins\HqUser;
+use App\Support\Notices;
 use App\Support\Numbers;
 use App\Support\Systems;
 use App\Systems\Accounting\Actions\Bills;
 use App\Systems\Accounting\Models\OperatingExpense;
 use App\Systems\Accounting\Models\SupplierBill;
 use App\Systems\Hq\Models\Location;
+use App\Systems\Inventory\Actions\Deliveries;
 use App\Systems\Inventory\Actions\Transfers;
+use App\Systems\Inventory\Models\IncomingOrder;
 use App\Systems\Inventory\Models\Product;
 use App\Systems\Inventory\Models\StockBalance;
 use App\Systems\Inventory\Models\Transfer;
 use App\Systems\Procurement\Actions\PurchaseOrders;
+use App\Systems\Procurement\Actions\SupplierPrices;
 use App\Systems\Procurement\Models\PurchaseOrder;
 use App\Systems\Procurement\Models\Supplier;
 use App\Systems\Sales\Actions\Invoices;
@@ -32,7 +36,7 @@ use Illuminate\Support\Facades\DB;
  * Fills all five systems with a few months of made-up business, for demos and the dashboards.
  *
  * Every step goes through the same business actions as the screens, one day at a time, so the data link really runs:
- * deliveries reach Inventory and Accounting, sales take stock out of the branch, and so on.
+ * orders reach Inventory, deliveries received there reach Procurement and Accounting, sales take stock out of the branch, and so on.
  * The names of people, companies and vehicles are invented.
  */
 class Demo extends Command
@@ -94,7 +98,8 @@ class Demo extends Command
         $bar = $this->output->createProgressBar($days + 1);
         for ($d = 0; $d <= $days; $d++) {
             $day = $start->copy()->addDays($d);
-            $this->day($day, $d, $days);
+            // No bell messages for the history: three months of them would bury today's (autobattery:notify-daily makes those).
+            Notices::quietly(fn () => $this->day($day, $d, $days));
             $bar->advance();
         }
         $bar->finish();
@@ -102,7 +107,7 @@ class Demo extends Command
 
         Carbon::setTestNow();
         foreach (['procurement', 'inventory', 'sales', 'accounting'] as $system) {
-            Sync::run($system);
+            Notices::quietly(fn () => Sync::run($system));
         }
         $this->table(['What', 'How many'], [
             ['Purchase orders', PurchaseOrder::count()], ['Deliveries (goods received)', DB::connection('procurement')->table('receipts')->count()],
@@ -157,6 +162,14 @@ class Demo extends Command
             Sync::run($system);
         }
         Refs::forget();
+
+        // Procurement: each supplier's price list, every battery of its brand at 68% of the selling price.
+        foreach (Supplier::all() as $supplier) {
+            $brand = collect(self::SUPPLIERS)->firstWhere(0, $supplier->name)[1];
+            foreach (Product::where('brand', $brand)->orderBy('sku')->get() as $product) {
+                SupplierPrices::set($supplier, $product->id, round((float) $product->selling_price * 0.68, 2));
+            }
+        }
     }
 
     private function day(Carbon $day, int $d, int $days): void
@@ -172,20 +185,11 @@ class Demo extends Command
             }
         }
 
-        // Deliveries arrive after the supplier's lead time; some come in two parts.
+        // Deliveries arrive at the warehouse after the supplier's lead time and are received in Inventory.
+        // Bills reach Accounting by themselves; it pays them near their due date.
         $at(10);
-        foreach (PurchaseOrder::with('lines', 'supplier')->whereIn('status', ['ordered', 'partially_received'])->get() as $po) {
-            if ($po->ordered_at->copy()->addDays($po->supplier->lead_time_days)->startOfDay()->gt($day) || ($days - $d < 3 && mt_rand(0, 1))) {
-                continue;
-            }
-            $partial = $po->status === 'ordered' && mt_rand(1, 5) === 1;
-            $quantities = $po->lines->mapWithKeys(fn ($l) => [$l->id => $partial ? intdiv($l->outstanding() + 1, 2) : $l->outstanding()])->all();
-            PurchaseOrders::receive($po, $quantities, 'DO-'.mt_rand(10000, 99999), $this->adminId);
-        }
-
-        // Accounting: bill each delivery a day or two later; pay bills near their due date.
+        $this->receiveDeliveries($day, $d, $days);
         $at(11);
-        $this->billDeliveries($day);
         $this->payBills($day, $d, $days);
 
         // Tuesday and Friday: top up the branches from the warehouse.
@@ -221,25 +225,45 @@ class Demo extends Command
         }
         $po = PurchaseOrder::create(['po_number' => Numbers::next(PurchaseOrder::class, 'po_number', 'PO'), 'supplier_id' => $supplier->id,
             'location_ref' => $this->warehouse->id, 'status' => 'draft', 'expected_at' => today()->addDays($supplier->lead_time_days), 'created_by' => $this->adminId]);
+        // Each line is priced from the supplier's price list.
+        $prices = $supplier->products()->where('active', true)->pluck('unit_cost', 'product_ref');
         foreach ($products as $product) {
-            $po->lines()->create(['product_ref' => $product->id, 'ordered_qty' => mt_rand(3, 6) * 2 * $weeks,
-                'unit_cost' => round((float) $product->selling_price * 0.68, 2)]);
+            $po->lines()->create(['product_ref' => $product->id, 'ordered_qty' => mt_rand(3, 6) * 2 * $weeks, 'unit_cost' => $prices[$product->id]]);
         }
         PurchaseOrders::markOrdered($po);
     }
 
-    private function billDeliveries(Carbon $day): void
+    /**
+     * The warehouse storekeeper receives what arrived: some deliveries come in two parts, about 1 in 8 has a defective
+     * battery or two (sent back, the supplier still owes them), and the replacements come a few days later.
+     * Now and then the supplier cannot send the rest and Procurement closes the order short.
+     */
+    private function receiveDeliveries(Carbon $day, int $d, int $days): void
     {
-        $billed = SupplierBill::whereNotNull('receipt_ref')->pluck('receipt_ref')->all();
-        foreach (Refs::query('accounting', 'receipt')->whereNotIn('id', $billed)->get() as $receipt) {
-            $p = $receipt->payload;
-            if (Carbon::parse($p['received_at'])->addDays(1)->gt($day)) {
+        $lead = collect(self::SUPPLIERS)->pluck(3, 0);
+        foreach (IncomingOrder::with('lines', 'deliveries')->where('status', 'open')->orderBy('po_number')->get() as $order) {
+            $last = $order->deliveries->max('received_at');
+            $due = $last ? $last->copy()->addDays(mt_rand(2, 5)) : $order->ordered_at->copy()->addDays((int) ($lead[$order->supplier_name] ?? 5));
+            if ($due->startOfDay()->gt($day) || ($days - $d < 3 && mt_rand(0, 1))) {
                 continue;
             }
-            SupplierBill::create(['bill_number' => 'INV-'.strtoupper(substr($p['supplier_name'], 0, 3)).'-'.mt_rand(10000, 99999),
-                'supplier_ref' => $p['supplier_id'], 'receipt_ref' => $receipt->id, 'bill_date' => $day->toDateString(),
-                'due_date' => $day->copy()->addDays((int) $p['payment_terms_days'])->toDateString(), 'amount' => $p['total_cost'],
-                'paid_amount' => 0, 'status' => 'unpaid', 'recorded_by' => $this->adminId]);
+            if ($last && mt_rand(1, 6) === 1) {
+                PurchaseOrders::close(PurchaseOrder::findOrFail($order->id), 'Supplier cannot send the rest');
+
+                continue;
+            }
+
+            $partial = ! $last && mt_rand(1, 5) === 1;
+            $lines = $order->lines->filter(fn ($l) => $l->outstanding() > 0)
+                ->mapWithKeys(fn ($l) => [$l->id => ['good' => $partial ? intdiv($l->outstanding() + 1, 2) : $l->outstanding(), 'defective' => 0, 'reason' => null]])->all();
+            if (mt_rand(1, 8) === 1) {
+                $id = collect($lines)->filter(fn ($l) => $l['good'] >= 2)->keys()->shuffle()->first();
+                if ($id) {
+                    $bad = mt_rand(1, 2);
+                    $lines[$id] = ['good' => $lines[$id]['good'] - $bad, 'defective' => $bad, 'reason' => Deliveries::DEFECT_REASONS[mt_rand(0, 2)]];
+                }
+            }
+            Deliveries::receive($order, 'DO-'.mt_rand(10000, 99999), $lines, $this->staff['storekeeper'][0]);
         }
     }
 

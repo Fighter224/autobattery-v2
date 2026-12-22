@@ -88,6 +88,12 @@ GO
 alter table "users" add constraint "users_location_id_foreign" foreign key ("location_id") references "locations" ("id") on delete no action;
 GO
 
+create table "backup_schedules" ("id" bigint not null identity primary key, "system" nvarchar(20) not null, "times" nvarchar(max) not null, "keep_days" smallint not null default '7', "uses_default" bit not null default '1', "updated_by" nvarchar(150) null, "created_at" datetime null, "updated_at" datetime null);
+GO
+
+create unique index "backup_schedules_system_unique" on "backup_schedules" ("system");
+GO
+
 insert into [migrations] ([migration], [batch]) values (N'0001_01_01_000000_create_users_table', 1);
 GO
 
@@ -98,6 +104,9 @@ insert into [migrations] ([migration], [batch]) values (N'0001_01_01_000002_crea
 GO
 
 insert into [migrations] ([migration], [batch]) values (N'2026_12_10_100000_create_hq_tables', 1);
+GO
+
+insert into [migrations] ([migration], [batch]) values (N'2026_12_22_150000_create_backup_schedules_table', 1);
 GO
 
 insert into [locations] ([id], [code], [name], [location_type], [city], [active], [created_at], [updated_at]) values
@@ -143,18 +152,18 @@ insert into [locations] ([id], [code], [name], [location_type], [city], [active]
 GO
 
 insert into [users] ([name], [email], [email_verified_at], [password], [remember_token], [is_admin], [staff_uuid], [role], [active], [created_at], [updated_at], [location_id]) values
-(N'HQ admin', N'hq@gmail.com', NULL, N'$2y$12$NRE1RbvkxUp1nePzSbcLc.ImwhAgkLx5UHj98DBTe52gBkk3f.B8K', NULL, 1, N'6e8813de-6e27-476e-83f3-9e189f3a25db', N'admin', 1, N'2026-12-13 11:34:26', N'2026-12-13 11:34:26', NULL),
-(N'Procurement (HQ account)', N'procurement.hq@gmail.com', NULL, N'$2y$12$WiQ.CGrF2YKWlhr5jXD92eGCUV1lzZSZoytuRr/54ez.nhmt3tjva', NULL, 0, N'a23343a6-5b86-4026-94ac-b0f53c18faf3', N'manager', 1, N'2026-12-13 11:34:26', N'2026-12-13 11:34:26', NULL),
-(N'Inventory (HQ account)', N'inventory.hq@gmail.com', NULL, N'$2y$12$Q3za/pelnG31fWe2fkOlY.BLsoHaeipDl9zD2ipMSJEd/HvktLFJu', NULL, 0, N'6554c415-2217-4b0e-820a-7bce34af8536', N'manager', 1, N'2026-12-13 11:34:26', N'2026-12-13 11:34:26', NULL),
-(N'Sales (HQ account)', N'sales.hq@gmail.com', NULL, N'$2y$12$9ZRSu8Wo9717aXC8WYjtKuk6lmtyPlPfcqYkk5zsYvOL2U92ufUxq', NULL, 0, N'2117b759-5b73-4aa4-a0dc-20f09a0d44a3', N'manager', 1, N'2026-12-13 11:34:27', N'2026-12-13 11:34:27', NULL),
-(N'Accounting (HQ account)', N'accounting.hq@gmail.com', NULL, N'$2y$12$ScYCFuHMn.MZYEdYFNUdgOnUp83nMRNtJG05ekvxZ.nMRvC/dUNF.', NULL, 0, N'7d359015-dc98-48e4-a5d9-3dd6ff3fb3b5', N'manager', 1, N'2026-12-13 11:34:27', N'2026-12-13 11:34:27', NULL),
-(N'Aina Zulkifli', N'aina.zulkifli@autobattery.test', NULL, N'$2y$12$dIeXHFLVXgafDspHIVw9Ye785xbM7UCRQdtb1DahuLDZNe3MRoJ2C', NULL, 0, N'da18351c-2116-4868-98ef-4922848c8ff2', N'manager', 1, N'2026-09-14 08:00:00', N'2026-09-14 08:00:00', N'84c14b20-2699-5bb1-beb4-fca8c0c3d344'),
-(N'Faizal Omar', N'faizal.omar@autobattery.test', NULL, N'$2y$12$iRDJRI84UinxVWPrVETGJ.Oz1QtcPU5F1XEScv9hos2H1fuqabnf2', NULL, 0, N'a37e5099-a250-4e0a-a306-2868665b9a56', N'storekeeper', 1, N'2026-09-14 08:00:00', N'2026-09-14 08:00:00', N'84c14b20-2699-5bb1-beb4-fca8c0c3d344'),
-(N'Grace Tan', N'grace.tan@autobattery.test', NULL, N'$2y$12$/JoVgRjL4drdZCSQoIbOCOUIuKZeVyuOjOif5yO1KfCO46zTEWrwK', NULL, 0, N'2c2a2f30-2e08-4897-9fc5-a7ddd6f5e524', N'accountant', 1, N'2026-09-14 08:00:00', N'2026-09-14 08:00:00', N'c17edd88-9e88-5cf5-b79d-02f0293a2ad4'),
-(N'Ahmad Abdullah', N'ahmad.abdullah@autobattery.test', NULL, N'$2y$12$niGbPkWjN3TqaMG7rhxWeOSF/mPB59u55A6hbxfPP5Lnur3EuBLWq', NULL, 0, N'558824ec-381b-4d31-950c-314643b13d22', N'cashier', 1, N'2026-09-14 08:00:00', N'2026-09-14 08:00:00', N'e0cb7ca5-cb0e-5c6c-9299-5233a4a695bf'),
-(N'Nurul Yusof', N'nurul.yusof@autobattery.test', NULL, N'$2y$12$Z6t8rrDInRiMVwuGiIRL4eFTISGEfRV2RDUcd3o9Aff.gkYoJ81y.', NULL, 0, N'4c534ecf-ae21-4e69-a59a-38acabea5197', N'cashier', 1, N'2026-09-14 08:00:00', N'2026-09-14 08:00:00', N'515bd5fc-4e79-5c64-bfea-f32558302aa0'),
-(N'Wong Ling', N'wong.ling@autobattery.test', NULL, N'$2y$12$Y2Y3epFcIkCdeStu0UhRVeTdkinK0RGn4cd.nOMCsuTvnh/OghAOK', NULL, 0, N'6c256e90-d1a9-4f2a-9b2b-1219f5bfa2ac', N'cashier', 1, N'2026-09-14 08:00:00', N'2026-09-14 08:00:00', N'22c4b6e1-69cb-11ef-8e56-401a58b01058'),
-(N'Hafiz Subramaniam', N'hafiz.subramaniam@autobattery.test', NULL, N'$2y$12$pX9tsbpTiWqFPSgUSfOuAeM4uc5gWZeuQhAOh5OFE3sZLkFYYbzI2', NULL, 0, N'a7aab3a5-3f69-4c71-9777-6b56799df8df', N'cashier', 1, N'2026-09-14 08:00:00', N'2026-09-14 08:00:00', N'1bed24da-7753-4238-9323-b2899a3165c9'),
-(N'Mei Ling Aziz', N'mei.ling.aziz@autobattery.test', NULL, N'$2y$12$FkEJc91VJYGIh6DqVGZMDOCLLNmoAQYiRMe0bekKTaBU/AlVnxuna', NULL, 0, N'026dd56f-781c-426e-bc8e-5910d9a7e7b2', N'cashier', 1, N'2026-09-14 08:00:00', N'2026-09-14 08:00:00', N'30ecaf0e-69bb-11ef-8e56-401a58b01058'),
-(N'Kumar Kah Wai', N'kumar.kah.wai@autobattery.test', NULL, N'$2y$12$e0KwNyS4pDiS2sHlB2EldO2Ku7p4YxL7Ul2ndKsTtvZOVxn6qhXqC', NULL, 0, N'3e9ec7bd-7ea4-4b98-9216-731a2f7547d1', N'cashier', 1, N'2026-09-14 08:00:00', N'2026-09-14 08:00:00', N'4acf1672-69c1-11ef-8e56-401a58b01058');
+(N'HQ admin', N'hq@gmail.com', NULL, N'$2y$12$MU1SPvAahFvU05WXZvZuUu5B78kPqX3J/cp6gNH8uG0/6NvpbhOce', NULL, 1, N'e107c6d2-0271-4949-8f12-1d4a78ca7d4c', N'admin', 1, N'2026-12-22 18:30:48', N'2026-12-22 18:30:48', NULL),
+(N'Procurement (HQ account)', N'procurement.hq@gmail.com', NULL, N'$2y$12$zM8o5qos6cS7vBTf6WsNB.ZXSAVH.zXr3aDBOHwDA5/3e628kfsjC', NULL, 0, N'cc360ede-30a1-4da6-b61e-88986f936ee6', N'manager', 1, N'2026-12-22 18:30:48', N'2026-12-22 18:30:48', NULL),
+(N'Inventory (HQ account)', N'inventory.hq@gmail.com', NULL, N'$2y$12$E3/cgDiAtbhfHv.L//R77eOnIF2DqvmHryqq0CDMoF7IlMRsM9l06', NULL, 0, N'97166816-4bd3-4ff3-b713-567eb4d4cc56', N'manager', 1, N'2026-12-22 18:30:48', N'2026-12-22 18:30:48', NULL),
+(N'Sales (HQ account)', N'sales.hq@gmail.com', NULL, N'$2y$12$ZR7X2IErhZX5wdASF6YrduZSGEWQch6BTypPOQEEgHzgqg4dtcPOO', NULL, 0, N'c74e3a4c-4fb6-4ae9-a62c-3a312bf45860', N'manager', 1, N'2026-12-22 18:30:49', N'2026-12-22 18:30:49', NULL),
+(N'Accounting (HQ account)', N'accounting.hq@gmail.com', NULL, N'$2y$12$KGyche3qCU2/cINl6VbLT.VlorCC/kxbYuxMM.GwchKn0L5h9LjHO', NULL, 0, N'd946d8e1-f98c-4b08-a762-c1f1f707b72b', N'manager', 1, N'2026-12-22 18:30:49', N'2026-12-22 18:30:49', NULL),
+(N'Aina Zulkifli', N'aina.zulkifli@autobattery.test', NULL, N'$2y$12$hBTse.5f62BkYTnZNd/vOOZoec9zm6Vcqzt2HRi03s6Qf3I/ejira', NULL, 0, N'5e51708b-2c98-4c70-ae31-643a3ff68fb2', N'manager', 1, N'2026-09-23 08:00:00', N'2026-09-23 08:00:00', N'84c14b20-2699-5bb1-beb4-fca8c0c3d344'),
+(N'Faizal Omar', N'faizal.omar@autobattery.test', NULL, N'$2y$12$ZQnr279XsGTGE/9V8fxmwunOxAXULz0ztdaq97g.0LPaHnH9mwCXq', NULL, 0, N'c8eb3aab-865d-4295-8dd8-1fad0d7a4a65', N'storekeeper', 1, N'2026-09-23 08:00:00', N'2026-09-23 08:00:00', N'84c14b20-2699-5bb1-beb4-fca8c0c3d344'),
+(N'Grace Tan', N'grace.tan@autobattery.test', NULL, N'$2y$12$jfLF/P7rw3OBqQYN3.EnBub9Mb/55elQ3YWUgxdWcURfpg7dnBGFi', NULL, 0, N'887d04fb-6fd1-4649-b24a-31d9e1b1bf73', N'accountant', 1, N'2026-09-23 08:00:00', N'2026-09-23 08:00:00', N'c17edd88-9e88-5cf5-b79d-02f0293a2ad4'),
+(N'Ahmad Abdullah', N'ahmad.abdullah@autobattery.test', NULL, N'$2y$12$J9cKLvk3EScWkmlqk22v3.WW3zw8JgGivyAdVret0c6Fw1j4xYBYS', NULL, 0, N'b26a5318-87a2-4490-9006-6ce2f8496cfb', N'cashier', 1, N'2026-09-23 08:00:00', N'2026-09-23 08:00:00', N'e0cb7ca5-cb0e-5c6c-9299-5233a4a695bf'),
+(N'Nurul Yusof', N'nurul.yusof@autobattery.test', NULL, N'$2y$12$nGFwwRJOjYvgId6vnAcHs.IFzXcFIq5DiP4BXwNiBnBdU3ZTSRYeO', NULL, 0, N'541ee3c0-496e-481e-848e-539491da9ade', N'cashier', 1, N'2026-09-23 08:00:00', N'2026-09-23 08:00:00', N'515bd5fc-4e79-5c64-bfea-f32558302aa0'),
+(N'Wong Ling', N'wong.ling@autobattery.test', NULL, N'$2y$12$aS2LQ0t04vez0GfVHEClT.rhKsuH/zWU40IUBlJhyjqvozqvM32xS', NULL, 0, N'e8f62044-aca3-4d6f-b74b-f2d48a4dda44', N'cashier', 1, N'2026-09-23 08:00:00', N'2026-09-23 08:00:00', N'22c4b6e1-69cb-11ef-8e56-401a58b01058'),
+(N'Hafiz Subramaniam', N'hafiz.subramaniam@autobattery.test', NULL, N'$2y$12$mkJa.07biz5hp1HmxuVZ3eUVi05/ixs/6ZaBMQCe45k5gs2ibzt9y', NULL, 0, N'9737691c-666a-4455-aa48-b5ada3f018b9', N'cashier', 1, N'2026-09-23 08:00:00', N'2026-09-23 08:00:00', N'1bed24da-7753-4238-9323-b2899a3165c9'),
+(N'Mei Ling Aziz', N'mei.ling.aziz@autobattery.test', NULL, N'$2y$12$djj2.S1IGxVP0kY33Ddo.OGPqgq4evKWqSwqblskZjv7Cr8FvwdDe', NULL, 0, N'a0736a84-f5e2-4a1a-b84c-74b3c392fd88', N'cashier', 1, N'2026-09-23 08:00:00', N'2026-09-23 08:00:00', N'30ecaf0e-69bb-11ef-8e56-401a58b01058'),
+(N'Kumar Kah Wai', N'kumar.kah.wai@autobattery.test', NULL, N'$2y$12$66AySfw7/HLiETQITSt3iu2U7mshf.t37C0fse63.zELyXma23YeG', NULL, 0, N'9ac7ef2f-434a-467d-8db8-e4f13431123d', N'cashier', 1, N'2026-09-23 08:00:00', N'2026-09-23 08:00:00', N'4acf1672-69c1-11ef-8e56-401a58b01058');
 GO

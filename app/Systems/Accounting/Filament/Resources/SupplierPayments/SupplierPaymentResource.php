@@ -2,6 +2,7 @@
 
 namespace App\Systems\Accounting\Filament\Resources\SupplierPayments;
 
+use App\Filament\ProofPicture;
 use App\Link\Refs;
 use App\Systems\Accounting\Models\SupplierPayment;
 use Filament\Resources\Resource;
@@ -34,7 +35,8 @@ class SupplierPaymentResource extends Resource
             TextColumn::make('reference_no')->label('Reference')->placeholder('—'),
             TextColumn::make('amount')->money('MYR', locale: 'ms_MY')->alignEnd(),
         ])->modifyQueryUsing(fn ($query) => $query->with('bill'))
-            ->filters([SelectFilter::make('method')->options(SupplierPayment::METHODS)])->defaultSort('paid_at', 'desc');
+            ->filters([SelectFilter::make('method')->options(SupplierPayment::METHODS)])
+            ->recordActions([ProofPicture::action(fn () => 'No picture was added.')])->defaultSort('paid_at', 'desc');
     }
 
     public static function getPages(): array

@@ -20,7 +20,7 @@ final class CounterSale
     /**
      * @param  array{customer_id?: ?string, walk_in?: bool, vehicle_id?: ?string, location_ref: string, notes?: ?string,
      *     items: list<array{product_ref: string, quantity: int|string, unit_price: float|string, discount?: float|string|null, warranty_id?: ?string}>,
-     *     pay_later?: bool, method?: ?string, amount?: float|string|null, tendered?: float|string|null, reference_no?: ?string}  $sale
+     *     pay_later?: bool, method?: ?string, amount?: float|string|null, tendered?: float|string|null, reference_no?: ?string, proof_path?: ?string}  $sale
      */
     public static function complete(array $sale, ?int $userId): Invoice
     {
@@ -54,7 +54,7 @@ final class CounterSale
             if ($amount > 0) {
                 $method = $sale['method'] ?? 'cash';
                 Invoices::pay($invoice, $amount, $method, $sale['reference_no'] ?? null,
-                    $method === 'cash' && filled($sale['tendered'] ?? null) ? (float) $sale['tendered'] : null, $userId);
+                    $method === 'cash' && filled($sale['tendered'] ?? null) ? (float) $sale['tendered'] : null, $userId, $sale['proof_path'] ?? null);
                 $invoice->refresh();
             }
             if ($invoice->balance() <= 0) {

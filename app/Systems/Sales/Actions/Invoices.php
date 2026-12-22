@@ -3,6 +3,7 @@
 namespace App\Systems\Sales\Actions;
 
 use App\Link\Outbox;
+use App\Support\Proofs;
 use App\Systems\Sales\Models\Invoice;
 use App\Systems\Sales\Models\Payment;
 use Illuminate\Support\Facades\DB;
@@ -44,7 +45,11 @@ final class Invoices
         });
     }
 
-    public static function pay(Invoice $invoice, float $amount, string $method, ?string $reference, ?float $tendered, ?int $userId): Payment
+    /**
+     * $proofPath: a picture already saved with Proofs::store. The screens ask for one for e-wallet and bank transfer;
+     * payments recorded by the system itself (the demo, older payments) may have none.
+     */
+    public static function pay(Invoice $invoice, float $amount, string $method, ?string $reference, ?float $tendered, ?int $userId, ?string $proofPath = null): Payment
     {
         self::expect($invoice, ['issued']);
         $amount = round($amount, 2);
@@ -55,16 +60,27 @@ final class Invoices
             throw ValidationException::withMessages(['tendered' => 'Cash received is less than the amount.']);
         }
 
-        return DB::connection('sales')->transaction(function () use ($invoice, $amount, $method, $reference, $tendered, $userId) {
+        return DB::connection('sales')->transaction(function () use ($invoice, $amount, $method, $reference, $tendered, $userId, $proofPath) {
             $payment = $invoice->payments()->create([
                 'amount' => $amount, 'method' => $method, 'reference_no' => $reference, 'tendered' => $method === 'cash' ? $tendered : null,
-                'paid_at' => now(), 'recorded_by' => $userId,
+                'paid_at' => now(), 'recorded_by' => $userId, 'proof_path' => $proofPath,
             ]);
+            if ($proofPath !== null) {
+                Proofs::shareWithHq('sales', $proofPath);
+            }
             $paid = round((float) $invoice->paid_total + $amount, 2);
             $invoice->update(['paid_total' => $paid, 'payment_status' => $paid >= (float) $invoice->net_total ? 'paid' : 'partial']);
 
             return $payment;
         });
+    }
+
+    /** The invoice number of an earlier payment with the same reference number, to warn about a slip used twice. */
+    public static function referenceUsed(?string $reference): ?string
+    {
+        $reference = trim((string) $reference);
+
+        return $reference === '' ? null : Payment::where('reference_no', $reference)->with('invoice')->first()?->invoice?->invoice_number;
     }
 
     public static function complete(Invoice $invoice): void

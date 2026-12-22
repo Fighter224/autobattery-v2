@@ -3,8 +3,10 @@
 namespace App\Systems\Sales\Filament\Resources\Payments;
 
 use App\Support\Staff;
+use App\Systems\Sales\Filament\Resources\Invoices\InvoiceResource;
 use App\Systems\Sales\Models\Payment;
 use Filament\Resources\Resource;
+use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
@@ -41,8 +43,11 @@ class PaymentResource extends Resource
             TextColumn::make('method')->badge()->formatStateUsing(fn ($state) => Payment::METHODS[$state]),
             TextColumn::make('reference_no')->label('Reference')->placeholder('—'),
             TextColumn::make('amount')->money('MYR', locale: 'ms_MY')->alignEnd(),
+            IconColumn::make('proof_path')->label('Picture')->boolean()->state(fn (Payment $r) => filled($r->proof_path))
+                ->trueIcon('heroicon-o-photo')->falseIcon('heroicon-o-minus')->falseColor('gray'),
         ])->modifyQueryUsing(fn ($query) => $query->with('invoice.customer'))
-            ->filters([SelectFilter::make('method')->options(Payment::METHODS)])->defaultSort('paid_at', 'desc');
+            ->filters([SelectFilter::make('method')->options(Payment::METHODS)])
+            ->recordActions([InvoiceResource::pictureAction()])->defaultSort('paid_at', 'desc');
     }
 
     public static function getPages(): array

@@ -4,17 +4,26 @@ namespace App\Filament\Pages;
 
 use App\Backup\Backup;
 use App\Backup\BackupFailed;
+use App\Backup\Schedule;
 use App\Backup\Shelf;
 use App\Link\LinkUnavailable;
+use App\Support\Proofs;
 use App\Support\Staff;
 use App\Support\Systems;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\TimePicker;
+use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\File;
+use InvalidArgumentException;
 use Throwable;
 use ZipArchive;
 
@@ -35,8 +44,6 @@ class BackupRecovery extends Page
 
     protected string $view = 'filament.pages.backup-recovery';
 
-    protected ?string $subheading = 'HQ keeps the last 7 backups of each system. One is made automatically every day while the app is running.';
-
     /** HQ's list of every file: show one system or one day only. */
     public string $onlySystem = '';
 
@@ -52,6 +59,102 @@ class BackupRecovery extends Page
     private function system(): string
     {
         return Filament::getCurrentPanel()->getId();
+    }
+
+    /** Other systems: the schedule HQ set for them, read-only. */
+    public function getSubheading(): ?string
+    {
+        if ($this->system() === 'hq') {
+            return 'Each system backs itself up at the times set under Backup schedule. HQ keeps every backup for the days set there.';
+        }
+        $schedule = Schedule::of($this->system());
+
+        return $schedule === null
+            ? 'Backed up once a day while the app is running. HQ sets the backup times; they have not reached this system yet.'
+            : 'Backed up '.Schedule::describe($schedule['times']).' — set by HQ. HQ keeps each backup for '.$schedule['keep_days'].' days. '
+                .'Next backup: '.self::day(Schedule::nextSlot($schedule['times'])).'.';
+    }
+
+    /** HQ: when every system backs up, and how many days HQ keeps the files. */
+    public function scheduleAction(): Action
+    {
+        $fields = function (string $prefix, ?string $own = null) {
+            $shown = fn (Get $get) => $own === null || $get($own);
+            $times = [];
+            foreach (range(1, Schedule::MAX_TIMES) as $n) {
+                $times[] = TimePicker::make("{$prefix}time_$n")->label("Backup $n at")->seconds(false)
+                    ->visible(fn (Get $get) => $shown($get) && (int) $get("{$prefix}count") >= $n)
+                    ->required(fn (Get $get) => $shown($get) && (int) $get("{$prefix}count") >= $n)
+                    ->rules([fn (Get $get) => function (string $attribute, $value, \Closure $fail) use ($get, $prefix, $n) {
+                        for ($m = 1; $m < $n; $m++) {
+                            if (substr((string) $get("{$prefix}time_$m"), 0, 5) === substr((string) $value, 0, 5)) {
+                                $fail('Each backup time must be different.');
+                            }
+                        }
+                    }]);
+            }
+
+            return [
+                Select::make("{$prefix}count")->label('Backups a day')->options(array_combine(range(1, Schedule::MAX_TIMES), range(1, Schedule::MAX_TIMES)))
+                    ->default(1)->selectablePlaceholder(false)->live()->visible($shown),
+                ...$times,
+                TextInput::make("{$prefix}keep_days")->label('Keep backups for')->suffix('days')->integer()->minValue(1)->maxValue(Schedule::MAX_KEEP_DAYS)
+                    ->default(Schedule::FALLBACK_KEEP_DAYS)->required($shown)->visible($shown),
+            ];
+        };
+
+        $sections = [Section::make('Every system')->description('Times of day in '.config('app.timezone').'. A computer that was off backs up once when it is back on.')
+            ->schema($fields('all_'))->columns(2)];
+        foreach (Systems::ALL as $system) {
+            $sections[] = Section::make(Systems::label($system))->collapsible()->schema([
+                Toggle::make("own_$system")->label('Own times for '.Systems::label($system))->live()->columnSpanFull(),
+                ...$fields("{$system}_", "own_$system"),
+            ])->columns(2);
+        }
+
+        return Action::make('schedule')->label('Change schedule')->icon('heroicon-o-clock')->color('gray')
+            ->visible(fn () => $this->system() === 'hq')
+            ->modalHeading('Backup schedule')->modalSubmitActionLabel('Save schedule')->modalWidth('3xl')
+            ->fillForm(fn () => self::scheduleForm())
+            ->schema($sections)
+            ->action(function (array $data) {
+                $read = fn (string $prefix) => ['keep_days' => (int) ($data["{$prefix}keep_days"] ?? 0),
+                    'times' => array_map(fn ($n) => $data["{$prefix}time_$n"] ?? '', range(1, max(1, min(Schedule::MAX_TIMES, (int) ($data["{$prefix}count"] ?? 1)))))];
+                try {
+                    Schedule::save($read('all_'), collect(Systems::ALL)->mapWithKeys(fn ($s) => [$s => ($data["own_$s"] ?? false) ? $read("{$s}_") : null])->all(), Staff::name());
+                } catch (InvalidArgumentException $e) {
+                    Notification::make()->title('Not saved')->body($e->getMessage())->danger()->persistent()->send();
+
+                    return;
+                }
+                foreach (Systems::ALL as $system) {
+                    Shelf::hq()->prune($system); // fewer days to keep: old files go now
+                }
+                Notification::make()->title('Backup schedule saved')->body('The other systems get the new times within a minute.')->success()->send();
+            });
+    }
+
+    private static function scheduleForm(): array
+    {
+        $state = [];
+        foreach (Schedule::rows() as $system => $row) {
+            $prefix = $system === Schedule::DEFAULT ? 'all_' : "{$system}_";
+            $state["{$prefix}count"] = count($row['times']);
+            $state["{$prefix}keep_days"] = $row['keep_days'];
+            foreach ($row['times'] as $i => $time) {
+                $state["{$prefix}time_".($i + 1)] = $time;
+            }
+            if ($system !== Schedule::DEFAULT) {
+                $state["own_$system"] = ! $row['uses_default'];
+            }
+        }
+
+        return $state;
+    }
+
+    private static function day(Carbon $at): string
+    {
+        return ($at->isToday() ? 'today' : ($at->isTomorrow() ? 'tomorrow' : $at->format('d M'))).', '.$at->format('H:i');
     }
 
     protected function getHeaderActions(): array
@@ -72,7 +175,7 @@ class BackupRecovery extends Page
                         ->helperText('A file from the Download button, for '.Systems::label($this->system()).'.'),
                 ])
                 ->action(fn (array $data) => $this->attempt(
-                    fn () => Backup::apply($this->system(), (string) $data['file']->get(), Staff::name()), 'Backup restored', 'Nothing was changed.')),
+                    fn () => Backup::picturesNote(Backup::apply($this->system(), (string) $data['file']->get(), Staff::name())), 'Backup restored', 'Nothing was changed.')),
             Action::make('backUpAll')->label('Back up all systems')->icon('heroicon-o-square-3-stack-3d')->color('gray')->visible($hq)
                 ->requiresConfirmation()->modalDescription('Makes one backup of every system now, so all five can go back to the same point.')
                 ->action(function () {
@@ -116,16 +219,16 @@ class BackupRecovery extends Page
                 .'The current data is saved on this computer first, so you can undo this.')
             ->modalSubmitActionLabel('Restore this backup')
             ->action(fn (array $arguments) => $this->attempt(
-                fn () => Backup::restore($this->system(), (string) ($arguments['id'] ?? ''), (bool) ($arguments['here'] ?? false), Staff::name()),
+                fn () => Backup::picturesNote(Backup::restore($this->system(), (string) ($arguments['id'] ?? ''), (bool) ($arguments['here'] ?? false), Staff::name())),
                 'Backup restored', 'Nothing was changed.'));
     }
 
     private function attempt(callable $do, ?string $success, string $otherwise): void
     {
         try {
-            $do();
+            $note = $do(); // may give a line for the message, e.g. pictures brought back after a restore
             if ($success !== null) {
-                Notification::make()->title($success)->success()->send();
+                Notification::make()->title($success)->body(is_string($note) ? $note : null)->success()->send();
             }
         } catch (LinkUnavailable $e) {
             report($e);
@@ -173,20 +276,33 @@ class BackupRecovery extends Page
 
         return [
             'backups' => $backups, 'error' => $error, 'here' => Shelf::local()->list($system),
-            ...($system === 'hq' ? $this->everyFile() : ['latest' => [], 'files' => []]),
+            ...($system === 'hq' ? $this->everyFile() : ['latest' => [], 'files' => [], 'totalBytes' => 0]),
         ];
     }
 
-    /** HQ: the last backup of each other system, with a warning when it is old, and every file by date and time. */
+    /**
+     * HQ: each system's schedule, last and next backup, "missed" when a backup time passed over an hour ago and no backup
+     * arrived since, the space used, and every file by date and time.
+     */
     private function everyFile(): array
     {
-        $lists = collect(Systems::ALL)->reject(fn ($s) => $s === 'hq')->mapWithKeys(fn ($s) => [$s => Shelf::hq()->list($s)]);
+        $lists = collect(Systems::ALL)->mapWithKeys(fn ($s) => [$s => Shelf::hq()->list($s)]);
 
         return [
-            'latest' => $lists->map(fn (array $list) => [
-                'info' => $list[0] ?? null,
-                'late' => $list === [] || Carbon::parse($list[0]['made_at'])->lt(now()->subDays(2)),
-            ])->all(),
+            'latest' => $lists->map(function (array $list, string $system) {
+                $schedule = Schedule::atHq($system);
+
+                return [
+                    'info' => $list[0] ?? null,
+                    'schedule' => $schedule,
+                    'plan' => ucfirst(Schedule::describe($schedule['times'])).($schedule['own'] ? '' : ' (every system)').', kept '.$schedule['keep_days'].' days',
+                    'next' => self::day(Schedule::nextSlot($schedule['times'])),
+                    'missed' => $list === [] || Carbon::parse($list[0]['made_at'])->lt(Schedule::lastSlot($schedule['times'], now()->subHour())),
+                    'bytes' => array_sum(array_column($list, 'size')),
+                    'pictures' => isset(Proofs::TABLES[$system]) ? Proofs::countAtHq($system) : null,
+                ];
+            })->all(),
+            'totalBytes' => $lists->flatten(1)->sum('size'),
             'files' => $lists->flatten(1)
                 ->when($this->onlySystem !== '', fn ($all) => $all->where('system', $this->onlySystem))
                 ->when($this->onlyDate !== '', fn ($all) => $all->filter(fn ($b) => Carbon::parse($b['made_at'])->toDateString() === $this->onlyDate))

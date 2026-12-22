@@ -100,6 +100,38 @@ create index "link_outbox_status_next_attempt_at_index" on "link_outbox" ("statu
 
 alter table "link_outbox" add constraint "link_outbox_event_id_unique" unique ("event_id");
 
+create table "supplier_products" ("id" uuid not null, "supplier_id" uuid not null, "product_ref" uuid not null, "unit_cost" decimal(14, 2) not null, "active" boolean not null default '1', "price_changed_at" timestamp(0) without time zone null, "created_at" timestamp(0) without time zone null, "updated_at" timestamp(0) without time zone null);
+
+alter table "supplier_products" add constraint "supplier_products_supplier_id_foreign" foreign key ("supplier_id") references "suppliers" ("id") on delete cascade;
+
+alter table "supplier_products" add constraint "supplier_products_supplier_product" unique ("supplier_id", "product_ref");
+
+create index "supplier_products_product_ref_index" on "supplier_products" ("product_ref");
+
+alter table "supplier_products" add primary key ("id");
+
+alter table "receipts" add column "defective_cost" decimal(14, 2) not null default '0';
+
+alter table "receipts" add column "received_by_name" varchar(150) null;
+
+create table "receipt_lines" ("id" uuid not null, "receipt_id" uuid not null, "purchase_order_line_id" uuid not null, "product_ref" uuid not null, "good_qty" integer not null, "defective_qty" integer not null default '0', "defect_reason" varchar(255) null, "unit_cost" decimal(14, 2) not null, "created_at" timestamp(0) without time zone null, "updated_at" timestamp(0) without time zone null);
+
+alter table "receipt_lines" add constraint "receipt_lines_receipt_id_foreign" foreign key ("receipt_id") references "receipts" ("id") on delete cascade;
+
+alter table "receipt_lines" add constraint "receipt_lines_purchase_order_line_id_foreign" foreign key ("purchase_order_line_id") references "purchase_order_lines" ("id") on delete no action;
+
+alter table "receipt_lines" add constraint "receipt_lines_receipt_line" unique ("receipt_id", "purchase_order_line_id");
+
+alter table "receipt_lines" add primary key ("id");
+
+create table "notifications" ("id" uuid not null, "type" varchar(255) not null, "notifiable_type" varchar(255) not null, "notifiable_id" bigint not null, "data" json not null, "read_at" timestamp(0) without time zone null, "created_at" timestamp(0) without time zone null, "updated_at" timestamp(0) without time zone null);
+
+create index "notifications_notifiable_type_notifiable_id_index" on "notifications" ("notifiable_type", "notifiable_id");
+
+create index "notifications_created_at_index" on "notifications" ("created_at");
+
+alter table "notifications" add primary key ("id");
+
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000000_create_users_table', 1);
 
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000001_create_cache_table', 1);
@@ -107,5 +139,11 @@ insert into "migrations" ("migration", "batch") values ('0001_01_01_000001_creat
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000002_create_jobs_table', 1);
 
 insert into "migrations" ("migration", "batch") values ('2026_12_10_100000_create_procurement_tables', 1);
+
+insert into "migrations" ("migration", "batch") values ('2026_12_22_110000_create_supplier_products_table', 1);
+
+insert into "migrations" ("migration", "batch") values ('2026_12_22_120000_create_receipt_lines_table', 1);
+
+insert into "migrations" ("migration", "batch") values ('2026_12_22_140000_create_notifications_table', 1);
 
 insert into "users" ("name", "email", "password", "is_admin", "role", "active", "staff_uuid", "created_at", "updated_at") values ('Procurement admin', 'procurement@gmail.com', '$2y$12$NO5ut0VtTUTTrPIq.q1jOOC6lq5G/W52qy5XTUtqCMmQHMqBLVWCe', true, 'admin', true, NULL, '2026-12-10 09:00:00', '2026-12-10 09:00:00');

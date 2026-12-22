@@ -9,5 +9,5 @@ class ListReceipts extends ListRecords
 {
     protected static string $resource = ReceiptResource::class;
 
-    protected ?string $subheading = 'Recorded with "Receive goods" on a purchase order.';
+    protected ?string $subheading = 'Goods received notes (GRN), made when Inventory receives a delivery at the location. Open the purchase order to see good and defective units per product.';
 }

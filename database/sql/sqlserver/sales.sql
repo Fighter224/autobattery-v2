@@ -181,6 +181,21 @@ GO
 create unique index "link_outbox_event_id_unique" on "link_outbox" ("event_id");
 GO
 
+alter table "payments" add "proof_path" nvarchar(150) null;
+GO
+
+create table "notifications" ("id" uniqueidentifier not null, "type" nvarchar(255) not null, "notifiable_type" nvarchar(255) not null, "notifiable_id" bigint not null, "data" nvarchar(max) not null, "read_at" datetime null, "created_at" datetime null, "updated_at" datetime null);
+GO
+
+create index "notifications_notifiable_type_notifiable_id_index" on "notifications" ("notifiable_type", "notifiable_id");
+GO
+
+create index "notifications_created_at_index" on "notifications" ("created_at");
+GO
+
+alter table "notifications" add constraint "notifications_id_primary" primary key ("id");
+GO
+
 insert into [migrations] ([migration], [batch]) values (N'0001_01_01_000000_create_users_table', 1);
 GO
 
@@ -191,6 +206,12 @@ insert into [migrations] ([migration], [batch]) values (N'0001_01_01_000002_crea
 GO
 
 insert into [migrations] ([migration], [batch]) values (N'2026_12_10_100000_create_sales_tables', 1);
+GO
+
+insert into [migrations] ([migration], [batch]) values (N'2026_12_22_130000_add_proof_path_to_payments', 1);
+GO
+
+insert into [migrations] ([migration], [batch]) values (N'2026_12_22_140000_create_notifications_table', 1);
 GO
 
 insert into [warranties] ([active], [battery_brand], [created_at], [duration_months], [id], [max_mileage_km], [name], [terms], [updated_at]) values (1, N'Varta', N'2026-11-30 19:02:56', 6, N'10df3c0a-2435-47ba-a2cb-784cd1f07542', 25000, N'Varta - Diesel', N'6 months or 25,000 km, whichever comes first. Diesel vehicles.', N'2026-11-30 19:02:56'), (1, N'Tuflong', N'2026-11-30 19:02:56', 15, N'2cd60b06-d36b-4483-beaa-28e12a4d5142', 30000, N'Tuflong - Petrol', N'15 months or 30,000 km, whichever comes first. Petrol vehicles.', N'2026-11-30 19:02:56'), (1, N'Amaron', N'2026-11-30 19:02:56', 8, N'368d6b62-791c-449f-8fad-514d55877e42', 25000, N'Durocom - Diesel', N'8 months or 25,000 km, whichever comes first. Diesel vehicles.', N'2026-11-30 19:02:56'), (1, N'Amaron', N'2026-11-30 19:02:56', 12, N'64ad9d51-27e7-485c-b13e-fc0e5e181571', 30000, N'Durocom PRO MAX - Diesel', N'12 months or 30,000 km, whichever comes first. Diesel vehicles.', N'2026-11-30 19:02:56'), (1, N'Amaron', N'2026-11-30 19:02:56', 24, N'7c8390b3-f49a-4b60-a0d4-d4d66422af5e', 35000, N'Durocom PRO MAX - Petrol', N'24 months or 35,000 km, whichever comes first. Petrol vehicles.', N'2026-11-30 19:02:56'), (1, N'Amaron', N'2026-11-30 19:02:56', 12, N'8404935d-1b50-462a-80db-6d5c0ad8b6ed', 25000, N'Durocom LITE - Petrol', N'12 months or 25,000 km, whichever comes first. Petrol vehicles.', N'2026-11-30 19:02:56'), (1, N'Tuflong', N'2026-11-30 19:02:56', 6, N'908107db-5a50-4209-a4f4-28dbb0662af7', 25000, N'Tuflong - Diesel', N'6 months or 25,000 km, whichever comes first. Diesel vehicles.', N'2026-11-30 19:02:56'), (1, N'Amaron', N'2026-11-30 19:02:56', 12, N'91da5d99-cbb6-477c-a848-b11758bdf73c', 25000, N'Amaron - Petrol', N'12 months or 25,000 km, whichever comes first. Petrol vehicles.', N'2026-11-30 19:02:56'), (1, N'Amaron', N'2026-11-30 19:02:56', 6, N'cc413ff4-778a-4228-a541-9a9c29839bc9', 25000, N'Amaron - Diesel', N'6 months or 25,000 km, whichever comes first. Diesel vehicles.', N'2026-11-30 19:02:56'), (1, N'Amaron', N'2026-11-30 19:02:56', 6, N'dcbfe48d-0441-45bb-86d7-a68f32f22451', 25000, N'Durocom LITE - Diesel', N'6 months or 25,000 km, whichever comes first. Diesel vehicles.', N'2026-11-30 19:02:56'), (1, N'Varta', N'2026-11-30 19:02:56', 12, N'f2b7ca63-4a77-4fc4-9f73-d2efcdf69c41', 25000, N'Varta - Petrol', N'12 months or 25,000 km, whichever comes first. Petrol vehicles.', N'2026-11-30 19:02:56'), (1, N'Amaron', N'2026-11-30 19:02:56', 18, N'f2d91520-f3e7-4ce4-aceb-05f5adb236c1', 30000, N'Durocom - Petrol', N'18 months or 30,000 km, whichever comes first. Petrol vehicles.', N'2026-11-30 19:02:56');

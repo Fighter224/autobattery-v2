@@ -154,6 +154,54 @@ GO
 create unique index "link_outbox_event_id_unique" on "link_outbox" ("event_id");
 GO
 
+create table "supplier_products" ("id" uniqueidentifier not null, "supplier_id" uniqueidentifier not null, "product_ref" uniqueidentifier not null, "unit_cost" decimal(14, 2) not null, "active" bit not null default '1', "price_changed_at" datetime null, "created_at" datetime null, "updated_at" datetime null);
+GO
+
+alter table "supplier_products" add constraint "supplier_products_supplier_id_foreign" foreign key ("supplier_id") references "suppliers" ("id") on delete cascade;
+GO
+
+create unique index "supplier_products_supplier_product" on "supplier_products" ("supplier_id", "product_ref");
+GO
+
+create index "supplier_products_product_ref_index" on "supplier_products" ("product_ref");
+GO
+
+alter table "supplier_products" add constraint "supplier_products_id_primary" primary key ("id");
+GO
+
+alter table "receipts" add "defective_cost" decimal(14, 2) not null default '0';
+GO
+
+alter table "receipts" add "received_by_name" nvarchar(150) null;
+GO
+
+create table "receipt_lines" ("id" uniqueidentifier not null, "receipt_id" uniqueidentifier not null, "purchase_order_line_id" uniqueidentifier not null, "product_ref" uniqueidentifier not null, "good_qty" int not null, "defective_qty" int not null default '0', "defect_reason" nvarchar(255) null, "unit_cost" decimal(14, 2) not null, "created_at" datetime null, "updated_at" datetime null);
+GO
+
+alter table "receipt_lines" add constraint "receipt_lines_receipt_id_foreign" foreign key ("receipt_id") references "receipts" ("id") on delete cascade;
+GO
+
+alter table "receipt_lines" add constraint "receipt_lines_purchase_order_line_id_foreign" foreign key ("purchase_order_line_id") references "purchase_order_lines" ("id") on delete no action;
+GO
+
+create unique index "receipt_lines_receipt_line" on "receipt_lines" ("receipt_id", "purchase_order_line_id");
+GO
+
+alter table "receipt_lines" add constraint "receipt_lines_id_primary" primary key ("id");
+GO
+
+create table "notifications" ("id" uniqueidentifier not null, "type" nvarchar(255) not null, "notifiable_type" nvarchar(255) not null, "notifiable_id" bigint not null, "data" nvarchar(max) not null, "read_at" datetime null, "created_at" datetime null, "updated_at" datetime null);
+GO
+
+create index "notifications_notifiable_type_notifiable_id_index" on "notifications" ("notifiable_type", "notifiable_id");
+GO
+
+create index "notifications_created_at_index" on "notifications" ("created_at");
+GO
+
+alter table "notifications" add constraint "notifications_id_primary" primary key ("id");
+GO
+
 insert into [migrations] ([migration], [batch]) values (N'0001_01_01_000000_create_users_table', 1);
 GO
 
@@ -164,6 +212,15 @@ insert into [migrations] ([migration], [batch]) values (N'0001_01_01_000002_crea
 GO
 
 insert into [migrations] ([migration], [batch]) values (N'2026_12_10_100000_create_procurement_tables', 1);
+GO
+
+insert into [migrations] ([migration], [batch]) values (N'2026_12_22_110000_create_supplier_products_table', 1);
+GO
+
+insert into [migrations] ([migration], [batch]) values (N'2026_12_22_120000_create_receipt_lines_table', 1);
+GO
+
+insert into [migrations] ([migration], [batch]) values (N'2026_12_22_140000_create_notifications_table', 1);
 GO
 
 insert into [users] ([name], [email], [password], [is_admin], [role], [active], [staff_uuid], [created_at], [updated_at]) values (N'Procurement admin', N'procurement@gmail.com', N'$2y$12$NO5ut0VtTUTTrPIq.q1jOOC6lq5G/W52qy5XTUtqCMmQHMqBLVWCe', 1, N'admin', 1, NULL, N'2026-12-10 09:00:00', N'2026-12-10 09:00:00');

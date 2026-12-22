@@ -2,6 +2,7 @@
 
 namespace App\Link;
 
+use App\Support\Proofs;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Throwable;
@@ -39,7 +40,7 @@ final class Outbox
             try {
                 Link::call($event->destination, 'event', [
                     'event_id' => $event->event_id, 'kind' => $event->kind, 'record_id' => $event->record_id,
-                    'from' => $from, 'payload' => json_decode($event->payload, true),
+                    'from' => $from, 'payload' => Proofs::attach($event->kind, json_decode($event->payload, true)), // a picture is read from its file now
                 ]);
                 $db->table('link_outbox')->where('id', $event->id)->update([
                     'status' => 'sent', 'sent_at' => now(), 'last_error' => null, 'attempts' => $event->attempts + 1, 'updated_at' => now(),

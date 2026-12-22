@@ -8,7 +8,7 @@ namespace App\Link;
  */
 final class Refs
 {
-    private const SOURCE = ['location' => 'hq', 'product' => 'inventory', 'supplier' => 'procurement', 'receipt' => 'procurement'];
+    private const SOURCE = ['location' => 'hq', 'product' => 'inventory', 'supplier' => 'procurement', 'receipt' => 'procurement', 'backup_schedule' => 'hq'];
 
     /** @var array<string, array<string, LinkReference>> */
     private static array $cache = [];

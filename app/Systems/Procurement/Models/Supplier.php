@@ -19,4 +19,10 @@ class Supplier extends SystemModel
     {
         return $this->hasMany(PurchaseOrder::class);
     }
+
+    /** The supplier's price list: batteries it sells and their cost. */
+    public function products(): HasMany
+    {
+        return $this->hasMany(SupplierProduct::class);
+    }
 }
