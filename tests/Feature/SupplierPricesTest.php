@@ -61,6 +61,28 @@ class SupplierPricesTest extends TestCase
         Carbon::setTestNow();
     }
 
+    public function test_only_managers_and_admins_can_change_prices(): void
+    {
+        SupplierPrices::set($this->supplier, $this->amaron->id, 170);
+        $price = SupplierProduct::firstOrFail();
+        Logins\HqUser::create(['name' => 'Faizal', 'email' => 'faizal@test.my', 'password' => 'secret123', 'role' => 'storekeeper']);
+        Logins\HqUser::create(['name' => 'Mira', 'email' => 'mira@test.my', 'password' => 'secret123', 'role' => 'manager']);
+        $this->syncAll();
+
+        // A storekeeper sees the list but has no Add or Change button.
+        $this->actingAs(Logins\ProcurementUser::where('email', 'faizal@test.my')->firstOrFail(), 'procurement');
+        Livewire::test(ManageSupplierProducts::class, ['record' => $this->supplier->getKey()])
+            ->assertCanSeeTableRecords([$price])->assertSee('Only managers and admins can change prices.')
+            ->assertTableActionHidden('create')->assertTableActionHidden('edit', $price);
+
+        // A manager can change the cost.
+        $this->actingAs(Logins\ProcurementUser::where('email', 'mira@test.my')->firstOrFail(), 'procurement');
+        Livewire::test(ManageSupplierProducts::class, ['record' => $this->supplier->getKey()])
+            ->assertTableActionVisible('create')
+            ->callTableAction('edit', $price, data: ['unit_cost' => 180, 'active' => true])->assertHasNoTableActionErrors();
+        $this->assertSame('180.00', (string) $price->fresh()->unit_cost);
+    }
+
     public function test_order_line_takes_cost_from_price_list(): void
     {
         SupplierPrices::set($this->supplier, $this->amaron->id, 170);

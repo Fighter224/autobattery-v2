@@ -3,6 +3,7 @@
 namespace App\Systems\Procurement\Filament\Resources\Suppliers\Pages;
 
 use App\Link\Refs;
+use App\Support\Staff;
 use App\Systems\Procurement\Actions\SupplierPrices;
 use App\Systems\Procurement\Filament\Resources\Suppliers\SupplierResource;
 use App\Systems\Procurement\Models\SupplierProduct;
@@ -37,7 +38,8 @@ class ManageSupplierProducts extends ManageRelatedRecords
 
     public function getSubheading(): ?string
     {
-        return 'Purchase orders to this supplier can only use these products, at these costs. Products come from Inventory.';
+        return 'Purchase orders to this supplier can only use these products, at these costs. Products come from Inventory.'
+            .(Staff::isManager() ? '' : ' Only managers and admins can change prices.');
     }
 
     public function form(Schema $schema): Schema
@@ -70,11 +72,11 @@ class ManageSupplierProducts extends ManageRelatedRecords
             IconColumn::make('active')->label('Can be ordered')->boolean(),
         ])->filters([TernaryFilter::make('active')->label('Can be ordered')])
             ->headerActions([
-                CreateAction::make()->label('Add product')->modalHeading('Add a product to the price list')
+                CreateAction::make()->label('Add product')->modalHeading('Add a product to the price list')->visible(fn () => Staff::isManager())
                     ->using(fn (array $data) => $this->save($data['product_ref'], $data))->successNotification(null),
             ])
             ->recordActions([
-                EditAction::make()->label('Change')->modalHeading('Change cost')
+                EditAction::make()->label('Change')->modalHeading('Change cost')->visible(fn () => Staff::isManager())
                     ->using(fn (SupplierProduct $record, array $data) => $this->save($record->product_ref, $data))->successNotification(null),
             ])
             ->emptyStateHeading('No products yet')
@@ -84,6 +86,8 @@ class ManageSupplierProducts extends ManageRelatedRecords
 
     private function save(string $productRef, array $data): SupplierProduct
     {
+        // What the business pays is set by managers and admins only; storekeepers see the list.
+        abort_unless(Staff::isManager(), 403, 'Only managers and admins can change prices.');
         $price = SupplierPrices::set($this->getOwnerRecord(), $productRef, $data['unit_cost'], (bool) ($data['active'] ?? true));
         $warning = SupplierPrices::warning($productRef, $price->unit_cost);
         Notification::make()->title('Price list saved')->body($warning)->{$warning ? 'warning' : 'success'}()->send();

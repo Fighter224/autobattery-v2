@@ -267,7 +267,7 @@ Each step tells the next system through the bell.
 
 ## Supplier price list
 
-In Procurement, **Suppliers → Products & prices** lists the batteries a supplier sells and what each costs. A purchase order offers only that supplier's batteries, and takes the cost from the list. Changing a price later doesn't change orders already made. A warning is shown (but it can still be saved) when a cost is zero or not below the selling price.
+In Procurement, **Suppliers → Products & prices** lists the batteries a supplier sells and what each costs. A purchase order offers only that supplier's batteries, and takes the cost from the list. Changing a price later doesn't change orders already made. A warning is shown (but it can still be saved) when a cost is zero or not below the selling price. Only managers and admins can add products or change costs; storekeepers can see the list and make purchase orders from it.
 
 ## Profit & loss and Sales invoices
 
