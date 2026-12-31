@@ -25,9 +25,4 @@ class PurchaseOrderLine extends SystemModel
     {
         return $this->belongsTo(PurchaseOrder::class);
     }
-
-    public function outstanding(): int
-    {
-        return max(0, $this->ordered_qty - $this->received_qty);
-    }
 }

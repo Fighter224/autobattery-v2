@@ -3,6 +3,7 @@
 namespace App\Systems\Accounting\Filament\Pages;
 
 use App\Link\Link;
+use App\Link\Tables;
 use App\Support\Systems;
 use Filament\Pages\Page;
 use Throwable;
@@ -57,7 +58,7 @@ class SalesInvoices extends Page
         $status = isset(self::TABS[$this->status]) ? $this->status : 'issued';
         $data = $totals = $error = null;
         try {
-            $data = Link::call('sales', 'table', ['name' => 'invoices', 'search' => $this->search, 'page' => $this->page,
+            $data = Tables::ask('sales', 'accounting', ['name' => 'invoices', 'search' => $this->search, 'page' => $this->page,
                 'filters' => $status === 'all' ? [] : ['status' => $status]]);
             $totals = Link::call('sales', 'figures', ['name' => 'invoice_totals'])['statuses'] ?? [];
         } catch (Throwable $e) {

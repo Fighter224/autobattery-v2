@@ -7,9 +7,9 @@ use App\Backup\Shelf;
 use App\Filament\Pages\BackupRecovery;
 use App\Models\Logins;
 use App\Support\Proofs;
-use App\Support\Systems;
 use App\Systems\Accounting\Filament\Resources\OperatingExpenses\Pages\ManageOperatingExpenses;
 use App\Systems\Accounting\Models\OperatingExpense;
+use App\Systems\Inventory\Actions\StockLedger;
 use App\Systems\Inventory\Models\Product;
 use App\Systems\Sales\Actions\Invoices;
 use App\Systems\Sales\Filament\Pages\NewSale;
@@ -48,11 +48,7 @@ class ProofPicturesTest extends TestCase
         $this->syncAll();
         $branch = DB::connection('hq')->table('locations')->where('location_type', 'branch')->orderBy('code')->value('id');
         $product = Product::where('sku', 'AM-NS60')->firstOrFail();
-        $this->invoice = Invoice::create(['invoice_number' => 'INV-1', 'customer_id' => Customer::create(['name' => 'Ali'])->id,
-            'location_ref' => $branch, 'status' => 'draft']);
-        $this->invoice->items()->create(['product_ref' => $product->id, 'sku' => 'AM-NS60', 'description' => 'Amaron NS60', 'quantity' => 2,
-            'unit_price' => 250, 'net_amount' => 0]);
-        Invoices::issue($this->invoice);
+        $this->invoice = $this->issued('INV-1', $branch, $product);
         $this->login('sales');
     }
 
@@ -62,10 +58,23 @@ class ProofPicturesTest extends TestCase
         parent::tearDown();
     }
 
+    /** An issued invoice of RM 500, not paid yet. */
+    private function issued(string $number, string $branch, Product $product): Invoice
+    {
+        $invoice = Invoice::create(['invoice_number' => $number, 'customer_id' => Customer::firstOrCreate(['name' => 'Ali'])->id,
+            'location_ref' => $branch, 'status' => 'draft']);
+        $invoice->items()->create(['product_ref' => $product->id, 'sku' => 'AM-NS60', 'description' => 'Amaron NS60', 'quantity' => 2,
+            'unit_price' => 250, 'net_amount' => 0]);
+        StockLedger::move($branch, $product->id, 'adjustment', 2);
+        Invoices::issue($invoice);
+
+        return $invoice;
+    }
+
     private function login(string $system): void
     {
         Filament::setCurrentPanel(Filament::getPanel($system));
-        $this->actingAs(Systems::loginModel($system)::where('email', 'aina@test.my')->firstOrFail(), $system);
+        $this->actingAs($this->person($system, 'aina@test.my'), $system);
     }
 
     private function picture(string $name = 'screenshot.png'): UploadedFile
@@ -89,22 +98,23 @@ class ProofPicturesTest extends TestCase
 
     public function test_e_wallet_needs_a_picture_card_does_not(): void
     {
-        $this->pay(['amount' => 100, 'method' => 'ewallet'])->assertHasActionErrors(['proof' => 'required']);
+        $this->pay(['method' => 'ewallet'])->assertHasActionErrors(['proof' => 'required']);
         $this->assertSame(0, Payment::count());
 
-        $this->pay(['amount' => 100, 'method' => 'card', 'reference_no' => 'SLIP-1'])->assertHasNoActionErrors();
+        $this->pay(['method' => 'card', 'reference_no' => 'SLIP-1'])->assertHasNoActionErrors();
         $this->assertNull(Payment::sole()->proof_path);
         // A slip number used before is pointed out (not refused).
         $this->assertSame('INV-1', Invoices::referenceUsed(' SLIP-1 '));
         $this->assertNull(Invoices::referenceUsed('SLIP-2'));
 
-        $this->pay(['amount' => 100, 'method' => 'ewallet', 'proof' => $this->picture()])->assertHasNoActionErrors();
+        $this->invoice = $this->issued('INV-2', $this->invoice->location_ref, Product::where('sku', 'AM-NS60')->firstOrFail());
+        $this->pay(['method' => 'ewallet', 'proof' => $this->picture()])->assertHasNoActionErrors();
         $this->assertSame(2, Payment::count());
     }
 
     public function test_picture_is_kept_privately_and_hq_gets_a_checked_copy(): void
     {
-        $this->pay(['amount' => 100, 'method' => 'transfer', 'proof' => $this->picture()])->assertHasNoActionErrors();
+        $this->pay(['method' => 'transfer', 'proof' => $this->picture()])->assertHasNoActionErrors();
         $path = Payment::sole()->proof_path;
 
         $this->assertMatchesRegularExpression('#^sales/\d{4}/\d{2}/[0-9a-f-]{36}\.(png|jpg)$#', $path);
@@ -125,7 +135,7 @@ class ProofPicturesTest extends TestCase
 
     public function test_a_file_that_is_not_a_picture_is_refused(): void
     {
-        $this->pay(['amount' => 100, 'method' => 'ewallet', 'proof' => UploadedFile::fake()->createWithContent('slip.pdf', '%PDF-1.4 not a picture')])
+        $this->pay(['method' => 'ewallet', 'proof' => UploadedFile::fake()->createWithContent('slip.pdf', '%PDF-1.4 not a picture')])
             ->assertHasActionErrors(['proof']);
         // Even with a picture's name, the bytes are checked.
         $this->expectExceptionMessage('photo or screenshot');
@@ -134,7 +144,7 @@ class ProofPicturesTest extends TestCase
 
     public function test_view_picture_falls_back_to_hq_then_says_it_cannot(): void
     {
-        $this->pay(['amount' => 100, 'method' => 'ewallet', 'proof' => $this->picture()])->assertHasNoActionErrors();
+        $this->pay(['method' => 'ewallet', 'proof' => $this->picture()])->assertHasNoActionErrors();
         $payment = Payment::sole();
         $this->assertStringContainsString('data:image/png;base64,', $this->pictureModal($payment));
 
@@ -148,7 +158,8 @@ class ProofPicturesTest extends TestCase
 
         // An older payment without a picture.
         config(['autobattery.systems' => ['hq', 'procurement', 'inventory', 'sales', 'accounting'], 'autobattery.pretend_offline' => []]);
-        $old = Invoices::pay($this->invoice->fresh(), 50, 'transfer', 'IBG1', null, null);
+        $this->invoice = $this->issued('INV-2', $this->invoice->location_ref, Product::where('sku', 'AM-NS60')->firstOrFail());
+        $old = Invoices::pay($this->invoice->fresh(), 500, 'transfer', 'IBG1', null, null);
         $this->assertStringContainsString('No picture (recorded before pictures were added)', $this->pictureModal($old));
         // The same button on each payment in the invoice's view.
         $index = $this->invoice->payments()->pluck('id')->search($old->id);
@@ -160,7 +171,7 @@ class ProofPicturesTest extends TestCase
 
     public function test_picture_cannot_be_fetched_offers_try_again(): void
     {
-        $this->pay(['amount' => 100, 'method' => 'ewallet', 'proof' => $this->picture()])->assertHasNoActionErrors();
+        $this->pay(['method' => 'ewallet', 'proof' => $this->picture()])->assertHasNoActionErrors();
         $payment = Payment::sole();
         File::delete(Proofs::here($payment->proof_path));
         config(['autobattery.pretend_offline' => ['hq']]);
@@ -188,7 +199,7 @@ class ProofPicturesTest extends TestCase
 
     public function test_restore_brings_back_pictures_from_hq(): void
     {
-        $this->pay(['amount' => 100, 'method' => 'ewallet', 'proof' => $this->picture()])->assertHasNoActionErrors();
+        $this->pay(['method' => 'ewallet', 'proof' => $this->picture()])->assertHasNoActionErrors();
         $path = Payment::sole()->proof_path;
         Backup::make('sales', 'Test');
         $backup = Shelf::hq()->list('sales')[0];

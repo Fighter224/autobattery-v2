@@ -9,10 +9,7 @@ use Filament\Panel;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
-/**
- * A staff login. Each system has its own users table in its own database; see App\Models\Logins.
- * The logins are managed at HQ and copied to the other systems by the data link.
- */
+/** Someone who can sign in. HQ keeps the accounts (HqUser); in the other systems it is made from HQ's answer (StaffMember). */
 abstract class User extends Authenticatable implements FilamentUser, HasName
 {
     use Notifiable;

@@ -158,9 +158,6 @@ class Demo extends Command
         }
         Customer::create(['name' => 'Walk-in customer', 'notes' => 'For counter sales without customer details.']);
 
-        foreach (['procurement', 'inventory', 'sales', 'accounting'] as $system) {
-            Sync::run($system);
-        }
         Refs::forget();
 
         // Procurement: each supplier's price list, every battery of its brand at 68% of the selling price.
@@ -341,10 +338,7 @@ class Demo extends Command
         Invoices::issue($invoice);
         $invoice->refresh();
         if ($roll <= 6 && $days - $d < 10) {
-            // Fleet and workshop customers pay later.
-            Invoices::pay($invoice, round((float) $invoice->net_total / 2, 2), 'transfer', 'IBG'.mt_rand(100000, 999999), null, $this->adminId);
-
-            return;
+            return; // Fleet and workshop customers pay later, in full.
         }
         $method = ['cash', 'cash', 'card', 'card', 'ewallet', 'transfer'][mt_rand(0, 5)];
         $amount = (float) $invoice->net_total;

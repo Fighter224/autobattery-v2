@@ -2,15 +2,21 @@
 
 namespace Tests\Feature;
 
+use App\Link\Refs;
 use App\Models\Logins;
+use App\Systems\Inventory\Models\IncomingOrder;
 use App\Systems\Inventory\Models\Product;
+use App\Systems\Procurement\Actions\PurchaseOrders;
 use App\Systems\Procurement\Actions\SupplierPrices;
+use App\Systems\Procurement\Filament\Resources\BatteryCosts\Pages\ListBatteryCosts;
 use App\Systems\Procurement\Filament\Resources\PurchaseOrders\Pages\ManagePurchaseOrders;
 use App\Systems\Procurement\Filament\Resources\Suppliers\Pages\ManageSupplierProducts;
 use App\Systems\Procurement\Filament\Resources\Suppliers\SupplierResource;
+use App\Systems\Procurement\Models\Battery;
 use App\Systems\Procurement\Models\PurchaseOrder;
 use App\Systems\Procurement\Models\Supplier;
 use App\Systems\Procurement\Models\SupplierProduct;
+use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
@@ -20,7 +26,7 @@ use Tests\TestCase;
 /** Purchase orders take products and costs from the supplier's price list. */
 class SupplierPricesTest extends TestCase
 {
-    private const WAREHOUSE = 'c17edd88-9e88-5cf5-b79d-02f0293a2ad4';
+    private const WAREHOUSE = '84c14b20-2699-5bb1-beb4-fca8c0c3d344';
 
     private Product $amaron;
 
@@ -38,7 +44,7 @@ class SupplierPricesTest extends TestCase
         $this->syncAll();
         $this->supplier = Supplier::create(['name' => 'Amaron Malaysia', 'payment_terms_days' => 45]);
         Filament::setCurrentPanel(Filament::getPanel('procurement'));
-        $this->actingAs(Logins\ProcurementUser::where('email', 'aina@test.my')->firstOrFail(), 'procurement');
+        $this->actingAs(Logins\ProcurementUser::byEmail('aina@test.my'), 'procurement');
     }
 
     public function test_price_list_page_sets_cost_and_warns_on_odd_costs(): void
@@ -70,13 +76,13 @@ class SupplierPricesTest extends TestCase
         $this->syncAll();
 
         // A storekeeper sees the list but has no Add or Change button.
-        $this->actingAs(Logins\ProcurementUser::where('email', 'faizal@test.my')->firstOrFail(), 'procurement');
+        $this->actingAs(Logins\ProcurementUser::byEmail('faizal@test.my'), 'procurement');
         Livewire::test(ManageSupplierProducts::class, ['record' => $this->supplier->getKey()])
             ->assertCanSeeTableRecords([$price])->assertSee('Only managers and admins can change prices.')
             ->assertTableActionHidden('create')->assertTableActionHidden('edit', $price);
 
         // A manager can change the cost.
-        $this->actingAs(Logins\ProcurementUser::where('email', 'mira@test.my')->firstOrFail(), 'procurement');
+        $this->actingAs(Logins\ProcurementUser::byEmail('mira@test.my'), 'procurement');
         Livewire::test(ManageSupplierProducts::class, ['record' => $this->supplier->getKey()])
             ->assertTableActionVisible('create')
             ->callTableAction('edit', $price, data: ['unit_cost' => 180, 'active' => true])->assertHasNoTableActionErrors();
@@ -104,6 +110,25 @@ class SupplierPricesTest extends TestCase
         $this->assertSame('170.00', (string) $line->fresh()->unit_cost);
     }
 
+    public function test_orders_are_always_delivered_to_the_central_warehouse(): void
+    {
+        SupplierPrices::set($this->supplier, $this->amaron->id, 170);
+        $branch = Refs::all('procurement', 'location')->first(fn ($l) => $l->payload['location_type'] === 'branch')->id;
+        Livewire::test(ManagePurchaseOrders::class)->mountAction('create')->assertMountedActionModalSee('Always the central warehouse')->unmountAction()
+            ->callAction('create', ['supplier_id' => $this->supplier->id, 'location_ref' => $branch, 'next_step' => 'order',
+                'lines' => [['product_ref' => $this->amaron->id, 'ordered_qty' => 4]]])->assertHasNoActionErrors();
+        $po = PurchaseOrder::sole();
+        $this->assertSame([self::WAREHOUSE, 'ordered'], [$po->location_ref, $po->status]);
+
+        // Also behind the screen, and a draft saved for a branch before this rule is corrected when it is ordered.
+        $old = PurchaseOrder::create(['po_number' => 'PO-OLD', 'supplier_id' => $this->supplier->id, 'location_ref' => $branch, 'status' => 'draft']);
+        $this->assertSame(self::WAREHOUSE, $old->location_ref);
+        $old->lines()->create(['product_ref' => $this->amaron->id, 'ordered_qty' => 1, 'unit_cost' => 0]);
+        PurchaseOrder::whereKey($old->id)->toBase()->update(['location_ref' => $branch]);
+        PurchaseOrders::markOrdered($old->fresh());
+        $this->assertSame(self::WAREHOUSE, IncomingOrder::findOrFail($old->id)->location_ref);
+    }
+
     public function test_product_the_supplier_does_not_sell_is_refused(): void
     {
         SupplierPrices::set($this->supplier, $this->amaron->id, 170);
@@ -118,5 +143,35 @@ class SupplierPricesTest extends TestCase
         $po = PurchaseOrder::create(['po_number' => 'PO-T1', 'supplier_id' => $this->supplier->id, 'location_ref' => self::WAREHOUSE, 'status' => 'draft']);
         $this->expectException(ValidationException::class);
         $po->lines()->create(['product_ref' => $this->other->id, 'ordered_qty' => 2, 'unit_cost' => 50]);
+    }
+
+    public function test_battery_costs_page_keeps_each_suppliers_own_cost(): void
+    {
+        $battery = Battery::findOrFail($this->amaron->id);
+        $second = Supplier::create(['name' => 'Second supplier', 'payment_terms_days' => 30]);
+        $add = TestAction::make('cost')->table($battery);
+        Livewire::test(ListBatteryCosts::class)->set('activeTab', 'needs-cost')->searchTable('AM-NS60')->assertCanSeeTableRecords([$battery])
+            ->callAction($add, ['supplier_id' => $this->supplier->id, 'unit_cost' => 170, 'active' => true])->assertHasNoActionErrors()
+            ->assertCanNotSeeTableRecords([$battery]);
+        Livewire::test(ListBatteryCosts::class)->callAction($add, ['supplier_id' => $second->id, 'unit_cost' => 190, 'active' => true])->assertHasNoActionErrors();
+        // The same supplier cannot be added twice.
+        Livewire::test(ListBatteryCosts::class)->callAction($add, ['supplier_id' => $second->id, 'unit_cost' => 1, 'active' => true])->assertHasActionErrors(['supplier_id']);
+
+        // Change touches that supplier only.
+        $price = SupplierProduct::where('supplier_id', $second->id)->sole();
+        $change = TestAction::make('cost')->table($battery)->arguments(['price' => $price->id]);
+        Livewire::test(ListBatteryCosts::class)->mountAction($change)->assertMountedActionModalSee('cost from Second supplier');
+        Livewire::test(ListBatteryCosts::class)->searchTable('AM-NS60')->callAction($change, ['unit_cost' => 200])->assertHasNoActionErrors()->assertSee('cheapest');
+        $this->assertSame('170.00', SupplierPrices::costFor($this->supplier->id, $battery->id));
+        $this->assertSame('200.00', SupplierPrices::costFor($second->id, $battery->id));
+
+        // No supplier to order it from now: it needs a cost again.
+        SupplierProduct::query()->update(['active' => false]);
+        Livewire::test(ListBatteryCosts::class)->set('activeTab', 'needs-cost')->searchTable('AM-NS60')->assertCanSeeTableRecords([$battery]);
+
+        Logins\HqUser::create(['name' => 'Faizal', 'email' => 'faizal@test.my', 'password' => 'secret123', 'role' => 'storekeeper']);
+        $this->syncAll();
+        $this->actingAs(Logins\ProcurementUser::byEmail('faizal@test.my'), 'procurement');
+        Livewire::test(ListBatteryCosts::class)->searchTable('AM-NS60')->assertSee('Only managers and admins')->assertActionHidden($add)->assertDontSee('Change the cost');
     }
 }

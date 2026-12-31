@@ -7,12 +7,28 @@ Each change is in its own migration, so the original `2026_12_10_100000_create_*
 | System | Database | Added tables | Changed tables |
 |---|---|---|---|
 | HQ | PostgreSQL | `backup_schedules` | — |
-| Procurement | SQL Server | `supplier_products`, `receipt_lines`, `notifications` | `receipts` |
-| Inventory | MySQL | `incoming_orders`, `incoming_order_lines`, `deliveries`, `delivery_lines`, `notifications` | — |
+| Procurement | SQL Server | `supplier_products`, `notifications` | `receipts` |
+| Inventory | MySQL | `deliveries`, `delivery_lines`, `notifications` | — |
 | Sales | MySQL | `notifications` | `payments` |
 | Accounting | PostgreSQL | `notifications` | `supplier_bills`, `supplier_payments`, `operating_expenses` |
 
-Business tables go from **20 to 27**: `supplier_products`, `receipt_lines`, `incoming_orders`, `incoming_order_lines`, `deliveries`, `delivery_lines` and `backup_schedules`. `notifications` (in four databases) is a framework table, like `link_outbox`, so it is not counted, the same as in the README.
+## Removed: every copied table
+
+Migration: `database/migrations/<system>/2026_12_31_120000_drop_copied_tables.php`, in Procurement, Inventory, Sales and Accounting.
+
+| Removed table | Was a copy of | Now |
+|---|---|---|
+| `users`, `password_reset_tokens` | HQ's staff logins | HQ's API checks every sign-in. Only HQ has `users` |
+| `link_references` | locations, products, suppliers, goods received notes, backup schedule | read from the owner's API when needed |
+| `link_cursors` | when each copy was last refreshed | not needed |
+| `incoming_orders`, `incoming_order_lines` (Inventory) | Procurement's `purchase_orders` and `purchase_order_lines` | read from Procurement when needed |
+| `receipt_lines` (Procurement) | Inventory's `delivery_lines` | read from Inventory when needed. `receipts` (GRN) stays as in the ERD |
+
+The last two rows are in their own migrations, `2026_12_31_130000_read_orders_from_procurement.php` (Inventory) and `2026_12_31_130000_drop_receipt_lines.php` (Procurement). `deliveries.incoming_order_id` is now `purchase_order_ref` and `delivery_lines.incoming_order_line_id` is now `purchase_order_line_ref`: the same ids, without a foreign key because the order is in another database. The sections about these three tables below describe how they were before.
+
+Columns that say who did something (`created_by`, `recorded_by`, `submitted_by`, `approved_by`, `received_by`, `notifications.notifiable_id`) now hold the person's number **at HQ**. The migration changes the old numbers, matched by email.
+
+Business tables go from **20 to 24**: `supplier_products`, `deliveries`, `delivery_lines` and `backup_schedules`. `notifications` (in four databases) is a framework table, like `link_outbox`, so it is not counted, the same as in the README.
 
 ---
 
@@ -35,7 +51,7 @@ When each system backs up and how long HQ keeps its backups. It is set on HQ's B
 
 It starts with once a day at 13:00, kept 7 days, for every system.
 
-Each system gets the schedule through the sync: it is saved in that system's `link_references`, with `entity_type = 'backup_schedule'` and `source = 'hq'`. That needs no new table.
+The other systems ask HQ for the schedule when they need it; they keep no copy.
 
 ---
 
@@ -60,7 +76,7 @@ Unique: (`supplier_id`, `product_ref`).
 
 `purchase_order_lines.unit_cost` keeps the same column, but it is now always filled from `supplier_products` when a line is created or its product changes. Orders already saved keep their cost.
 
-### `receipt_lines` (new)
+### `receipt_lines` (added, then removed on 31 December)
 Migration: `database/migrations/procurement/2026_12_22_120000_create_receipt_lines_table.php`
 
 The lines of a goods received note (GRN): what Inventory counted for each product, good and defective.
@@ -102,7 +118,7 @@ Migration for all four tables: `database/migrations/inventory/2026_12_22_120000_
 
 Receiving moved from Procurement to Inventory. These tables hold what each location is waiting for and what was received.
 
-### `incoming_orders` (new)
+### `incoming_orders` (added, then removed on 31 December)
 Purchase orders sent to a supplier, as Inventory receives them from Procurement (event `po.ordered`).
 
 | Column | Type | Notes |
@@ -119,7 +135,7 @@ Purchase orders sent to a supplier, as Inventory receives them from Procurement 
 
 Index: (`location_ref`, `status`).
 
-### `incoming_order_lines` (new)
+### `incoming_order_lines` (added, then removed on 31 December)
 
 | Column | Type | Notes |
 |---|---|---|
@@ -187,19 +203,19 @@ See [Notifications](#notifications-procurement-inventory-sales-accounting).
 ### `supplier_bills` (changed)
 Migration: `database/migrations/accounting/2026_12_22_120000_add_kind_to_supplier_bills.php`
 
-Bills for deliveries are now created automatically when Procurement reports goods received: one **goods bill** to pay, and a **defect bill** as a record when anything was defective.
+Bills for deliveries are now created automatically when Procurement reports goods received: one **goods bill** to pay. Until 31 December a **defect bill** was also kept as a record when anything was defective; these are no longer made, and old ones stay in the table but are not shown.
 
 | Column | Change | Notes |
 |---|---|---|
-| `kind` | **added**, string(20), default `goods` | `goods` (to pay) or `defects` (record only, never paid) |
-| `status` | **type changed**: enum → string(20), default `unpaid` | Values: `unpaid`, `partial`, `paid`, `void`, and new **`record`** for defect bills. The allowed values are kept in `SupplierBill::STATUSES` |
+| `kind` | **added**, string(20), default `goods` | `goods` (to pay) or `defects` (old records only, no longer made or shown) |
+| `status` | **type changed**: enum → string(20), default `unpaid` | Values: `unpaid`, `partial`, `paid`, `void`, and **`record`** on old defect bills. The allowed values are kept in `SupplierBill::STATUSES` |
 
 How each database changes `status`:
 - PostgreSQL: the `supplier_bills_status_check` constraint is dropped.
 - SQL Server: the column's check constraint is found and dropped.
 - SQLite and MySQL: the column becomes `string(20)`.
 
-One goods bill and one defect bill per delivery is guaranteed by fixed ids (uuid5 of receipt id + kind), not a unique index. That way older bills typed by hand, which have no receipt, are not affected by SQL Server's NULL rule. (Accounting can no longer add bills by hand: every bill comes from a delivery.)
+One bill per delivery is guaranteed by a fixed id (uuid5 of receipt id + kind), not a unique index. That way older bills typed by hand, which have no receipt, are not affected by SQL Server's NULL rule. (Accounting can no longer add bills by hand: every bill comes from a delivery.)
 
 ### `supplier_payments` (changed)
 Migration: `database/migrations/accounting/2026_12_22_130000_add_proof_path_to_payments_and_expenses.php`
@@ -236,16 +252,29 @@ The messages in the bell at the top of each page. HQ has no bell and no table.
 
 ---
 
+## 31 December: will the supplier replace a defect? (Inventory, Procurement)
+Migrations: `database/migrations/inventory/2026_12_31_100000_add_will_replace_to_delivery_lines.php` and `database/migrations/procurement/2026_12_31_100000_add_will_replace_to_receipt_lines.php`
+
+No new table. `delivery_lines` (Inventory) and `receipt_lines` (Procurement) each get one column:
+
+| Column | Change | Notes |
+|---|---|---|
+| `will_replace` | **added**, boolean, default true | False: the supplier will not replace the defective units, so the order no longer waits for them. Defects recorded before count as true |
+
+To add it on a computer that already has data: `php artisan autobattery:install` (without `--fresh`). Update Inventory and Procurement together.
+
+---
+
 ## No new table, but new event types in `link_outbox`
 
 These are rows of the existing `link_outbox` table. They need no schema change.
 
 | Event | From → To | What it does |
 |---|---|---|
-| `po.ordered` | Procurement → Inventory | An order to receive (`incoming_orders`) |
-| `po.closed` | Procurement → Inventory | The order was closed or cancelled |
-| `delivery.received` | Inventory → Procurement | Good and defective units, so Procurement makes the GRN (`receipts`, `receipt_lines`) |
-| `receipt.posted` | Procurement → Accounting | Now also carries the defect value and lines, so Accounting makes the goods bill and the defect bill |
+| `po.ordered` | Procurement → Inventory | An order was placed, for the bell |
+| `po.closed` | Procurement → Inventory | No longer sent |
+| `delivery.received` | Inventory → Procurement | Good and defective units, so Procurement makes the GRN (`receipts`) |
+| `receipt.posted` | Procurement → Accounting | Now also carries the defect value and lines, so Accounting makes the bill and shows the defective units on it |
 | `proof.stored` | Sales / Accounting → HQ | A copy of a payment or receipt picture for HQ (the file is read when the event is sent, not stored in the table) |
 | `notify` | between the four systems | A message for the other system's bell |
 

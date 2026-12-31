@@ -2,7 +2,7 @@
 
 namespace App\Backup;
 
-use App\Link\LinkReference;
+use App\Link\Refs;
 use App\Support\Systems;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -12,7 +12,7 @@ use Throwable;
 
 /**
  * When each system backs itself up, and how many days HQ keeps the files. Set at HQ (table backup_schedules) and
- * shared with the other systems through the link, as entity 'backup_schedule' in their link_references.
+ * asked from HQ's API by the other systems.
  * Times are times of day in the app's timezone (config app.timezone).
  */
 final class Schedule
@@ -60,8 +60,8 @@ final class Schedule
     }
 
     /**
-     * The schedule this system follows: HQ reads its own table, the others the copy HQ sent them. Null when it is not
-     * known yet (HQ never reached), so backups fall back to once a day.
+     * The schedule this system follows: HQ reads its own table, the others ask HQ. Null when HQ
+     * cannot be reached, so backups fall back to once a day.
      *
      * @return ?array{times: list<string>, keep_days: int, own: bool}
      */
@@ -71,10 +71,9 @@ final class Schedule
             if ($system === 'hq') {
                 return self::atHq('hq');
             }
-            $ref = LinkReference::on($system)->where('source', 'hq')->where('entity_type', self::ENTITY)
-                ->where('code', $system)->where('active', true)->first();
+            $ref = Refs::fetch(self::ENTITY)->firstWhere('code', $system);
         } catch (Throwable) {
-            return null; // table not there yet
+            return null; // HQ is off
         }
         $times = $ref ? self::decode(json_encode($ref->payload['times'] ?? [])) : [];
 

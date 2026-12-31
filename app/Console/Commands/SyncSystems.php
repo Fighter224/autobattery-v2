@@ -10,7 +10,7 @@ class SyncSystems extends Command
 {
     protected $signature = 'autobattery:sync';
 
-    protected $description = 'Send waiting events to the other systems and refresh the lists copied from them';
+    protected $description = 'Send waiting events to the other systems';
 
     public function handle(): int
     {

@@ -3,19 +3,23 @@
 namespace App\Systems\Accounting\Models;
 
 use App\Support\SystemModel;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class SupplierBill extends SystemModel
 {
     protected $connection = 'accounting';
 
-    /** record: a defect bill, kept as a record of defective units sent back; never paid. */
-    public const STATUSES = ['unpaid' => 'Unpaid', 'partial' => 'Part paid', 'paid' => 'Paid', 'void' => 'Void', 'record' => 'Record'];
-
-    /** goods: the good units of a delivery (to pay), or a bill not from a delivery. defects: the defective units (record only). */
-    public const KINDS = ['goods' => 'Goods', 'defects' => 'Defects'];
+    /** Bills are paid in full. 'partial' is only for bills part paid before that rule; paying one takes the rest. */
+    public const STATUSES = ['unpaid' => 'Unpaid', 'partial' => 'Part paid', 'paid' => 'Paid', 'void' => 'Void'];
 
     protected $attributes = ['kind' => 'goods'];
+
+    /** Earlier versions also kept a "-DEF" record of defective units here. It is nothing to pay, so it is left out everywhere. */
+    protected static function booted(): void
+    {
+        static::addGlobalScope('toPay', fn (Builder $query) => $query->where('kind', '!=', 'defects'));
+    }
 
     protected function casts(): array
     {

@@ -94,9 +94,6 @@ return new class extends Migration
             $t->index(['created_at', 'id'], 'stock_movement_feed');
         });
 
-        // Copy of the HQ staff login: the location the staff member works at.
-        $s->table('users', fn (Blueprint $t) => $t->uuid('location_ref')->nullable());
-
         LinkTables::create($s);
     }
 
@@ -104,7 +101,6 @@ return new class extends Migration
     {
         $s = $this->schema();
         LinkTables::drop($s);
-        $s->table('users', fn (Blueprint $t) => $t->dropColumn('location_ref'));
         foreach (['stock_movements', 'transfer_lines', 'transfers', 'stock_balances', 'products'] as $name) {
             $s->dropIfExists($name);
         }

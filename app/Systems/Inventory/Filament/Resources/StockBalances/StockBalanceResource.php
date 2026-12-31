@@ -14,7 +14,6 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Support\Str;
@@ -55,7 +54,6 @@ class StockBalanceResource extends Resource
         ])->modifyQueryUsing(fn ($query) => $query->with('product'))
             ->filters([
                 SelectFilter::make('location_ref')->label('Location')->options(fn () => Refs::options('inventory', 'location'))->searchable(),
-                Filter::make('low')->label('At or below reorder level')->query(fn ($query) => $query->where('reorder_level', '>', 0)->whereColumn('on_hand', '<=', 'reorder_level')),
             ])
             ->headerActions([self::adjustAction()])
             ->recordActions([
@@ -72,7 +70,7 @@ class StockBalanceResource extends Resource
                     ->schema([TextInput::make('reorder_level')->integer()->minValue(0)->required()->helperText('Shown as low stock at or below this number. 0 = no alert.')])
                     ->action(fn (StockBalance $r, array $data) => $r->update(['reorder_level' => $data['reorder_level']])),
                 SendToSystem::make('inventory', fn (StockBalance $r) => [$r->product?->sku.' at '.(Refs::name('inventory', 'location', $r->location_ref) ?? 'location')
-                    ." ({$r->on_hand} on hand)", 'stock-balances?search='.urlencode((string) $r->product?->sku), $r->location_ref]),
+                    ." ({$r->on_hand} on hand)", 'stock?search='.urlencode((string) $r->product?->sku), $r->location_ref]),
             ])->defaultSort('updated_at', 'desc');
     }
 

@@ -22,16 +22,18 @@ final class ProfitAndLoss
     /** @return array<string, string> location id => name, for the branches Accounting knows */
     public static function branches(): array
     {
-        return Refs::query('accounting', 'location')->orderBy('name')->get()
+        return Refs::all('accounting', 'location')->sortBy('name')
             ->filter(fn ($r) => ($r->payload['location_type'] ?? null) === 'branch')
             ->mapWithKeys(fn ($r) => [$r->id => $r->name])->all();
     }
 
-    /** $from and $to: Y-m-d, both days included. */
-    public static function for(string $from, string $to, ?string $branch = null): array
+    /**
+     * $from and $to: Y-m-d, both days included. $missing: systems that just did not answer (system => message), which are
+     * not asked again, so a page with one of them switched off waits for it only once.
+     */
+    public static function for(string $from, string $to, ?string $branch = null, array $missing = []): array
     {
         $ask = ['from' => $from, 'to' => $to, 'branch' => $branch];
-        $missing = [];
         $revenue = self::total(self::ask('sales', 'revenue', $ask, $missing));
         $cost = self::total(self::ask('inventory', 'cost_of_sales', $ask, $missing));
 
@@ -53,13 +55,21 @@ final class ProfitAndLoss
         ];
     }
 
-    /** The last $months months, this one included. A month's net profit is null when a part did not arrive. */
-    public static function trend(?string $branch = null, int $months = 6): array
+    /** Expenses in the period nobody has approved yet: they are not in the figures. @return array{count: int, total: float} */
+    public static function waiting(string $from, string $to, ?string $branch = null): array
     {
-        $start = now()->startOfMonth()->subMonths($months - 1);
+        $rows = self::expenses($from, $to, $branch, 'submitted');
+
+        return ['count' => $rows->count(), 'total' => round($rows->sum(fn ($e) => (float) $e->amount), 2)];
+    }
+
+    /** $months months, the last one being $last (Y-m, or this month). A month's net profit is null when a part did not arrive. */
+    public static function trend(?string $branch = null, int $months = 6, ?string $last = null, array $missing = []): array
+    {
+        $end = $last ? Carbon::createFromFormat('!Y-m', $last) : now()->startOfMonth();
+        $start = $end->copy()->subMonths($months - 1);
         $keys = array_map(fn ($i) => $start->copy()->addMonths($i)->format('Y-m'), range(0, $months - 1));
-        $ask = ['from' => $start->toDateString(), 'to' => now()->endOfMonth()->toDateString(), 'branch' => $branch];
-        $missing = [];
+        $ask = ['from' => $start->toDateString(), 'to' => $end->copy()->endOfMonth()->toDateString(), 'branch' => $branch];
         $revenue = self::ask('sales', 'revenue', $ask, $missing)['by_month'] ?? null;
         $cost = self::ask('inventory', 'cost_of_sales', $ask, $missing)['by_month'] ?? null;
         $running = self::expenses($ask['from'], $ask['to'], $branch)
@@ -76,12 +86,12 @@ final class ProfitAndLoss
             $series['Net profit'][] = $r !== null && $c !== null ? round($r - $c - $e, 2) : null;
         }
 
-        return ['labels' => array_map(fn ($k) => Carbon::createFromFormat('!Y-m', $k)->format('M Y'), $keys), 'series' => $series, 'missing' => $missing];
+        return ['labels' => array_map(fn ($k) => Carbon::createFromFormat('!Y-m', $k)->format('M Y'), $keys), 'keys' => $keys, 'series' => $series, 'missing' => $missing];
     }
 
-    private static function expenses(string $from, string $to, ?string $branch)
+    private static function expenses(string $from, string $to, ?string $branch, string $status = 'approved')
     {
-        return OperatingExpense::where('status', 'approved')
+        return OperatingExpense::where('status', $status)
             ->where('incurred_at', '>=', Carbon::parse($from)->startOfDay())->where('incurred_at', '<', Carbon::parse($to)->addDay()->startOfDay())
             ->when($branch, fn ($q, $b) => $q->where('location_ref', $b))->get(['category', 'amount', 'incurred_at']);
     }
@@ -93,6 +103,9 @@ final class ProfitAndLoss
 
     private static function ask(string $system, string $name, array $data, array &$missing): ?array
     {
+        if (isset($missing[$system])) {
+            return null;
+        }
         try {
             return Link::call($system, 'figures', ['name' => $name] + $data);
         } catch (Throwable $e) {

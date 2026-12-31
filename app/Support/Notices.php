@@ -2,7 +2,10 @@
 
 namespace App\Support;
 
+use App\Link\LinkUnavailable;
 use App\Link\Outbox;
+use App\Link\Ref;
+use App\Link\Refs;
 use Filament\Actions\Action;
 use Filament\Notifications\DatabaseNotification;
 use Filament\Notifications\Notification;
@@ -30,6 +33,11 @@ final class Notices
     /** While true (the demo build), nothing is sent: three months of history would fill the bell with old news. */
     private static bool $quiet = false;
 
+    public static function isQuiet(): bool
+    {
+        return self::$quiet;
+    }
+
     public static function quietly(callable $work): mixed
     {
         $was = self::$quiet;
@@ -43,19 +51,24 @@ final class Notices
 
     /**
      * Sends a message to the users of $to.
-     * $link: [system, path in that system's panel] (e.g. ['inventory', 'stock-balances?search=NS60']), or a full URL, or null.
+     * $link: [system, path in that system's panel] (e.g. ['inventory', 'stock?search=NS60']), or a full URL, or null.
      * $only: 'managers' to reach only managers and admins.
+     * $linkOnly: 'managers' to give only managers and admins the Open button (everyone still gets the message).
      */
     public static function send(string $from, string $to, string $key, string $title, string $body, array|string|null $link = null,
-        ?string $locationId = null, ?string $only = null): void
+        ?string $locationId = null, ?string $only = null, ?string $linkOnly = null): void
     {
         if (self::$quiet || ! in_array($to, self::SYSTEMS, true)) {
             return;
         }
         $payload = ['key' => $key, 'title' => mb_substr($title, 0, 150), 'body' => mb_substr($body, 0, 1000), 'from' => $from,
-            'link' => $link, 'location_id' => $locationId, 'only' => $only];
+            'link' => $link, 'location_id' => $locationId, 'only' => $only, 'link_only' => $linkOnly];
         if ($from === $to) {
-            self::deliver($to, $payload);
+            try {
+                self::deliver($to, $payload);
+            } catch (LinkUnavailable) {
+                Outbox::add($to, $to, 'notify', mb_substr($key, 0, 150), $payload); // HQ knows who gets it: tried again when HQ is on
+            }
 
             return;
         }
@@ -66,18 +79,25 @@ final class Notices
         Outbox::add($from, $to, 'notify', mb_substr($key, 0, 150), $payload);
     }
 
+    /** The delivery of one purchase order in Inventory, opened with its products, also when it is already received. */
+    public static function deliveryLink(string $poId, string $poNumber): array
+    {
+        return ['inventory', 'deliveries?'.http_build_query(['search' => $poNumber, 'tab' => 'all',
+            'tableAction' => 'view', 'tableActionRecord' => $poId])];
+    }
+
     /**
-     * A message written by a person about one record ($about, e.g. "PO-0012 · Amaron"), with a link back to it.
+     * A message written by a person about one record ($about, e.g. "PO-0012 · Amaron"), with a link to it ([system, path]) or none.
      * Sales and Inventory get it at the record's location (and those with no location); the others everyone.
      */
-    public static function manual(string $from, string $to, string $about, string $path, string $message, string $sender, ?string $locationId = null): void
+    public static function manual(string $from, string $to, string $about, ?array $link, string $message, string $sender, ?string $locationId = null): void
     {
         $message = trim($message);
         if (! in_array($to, array_diff(self::SYSTEMS, [$from]), true) || $message === '') {
             throw ValidationException::withMessages(['message' => 'Choose another system and write a message.']);
         }
         self::send($from, $to, 'manual:'.Str::uuid(), "$sender (".Systems::label($from)."): $about", mb_substr($message, 0, 500),
-            [$from, $path], in_array($to, ['sales', 'inventory'], true) ? $locationId : null);
+            $link, in_array($to, ['sales', 'inventory'], true) ? $locationId : null);
     }
 
     /** Event "notify" from another system's outbox. Safe to run twice. */
@@ -89,18 +109,18 @@ final class Notices
         self::deliver($system, $p);
     }
 
-    /** Saves the message for every user of $system it is meant for. Returns how many were saved. */
+    /** Saves the message for every person of $system it is meant for, asked from HQ. Returns how many were saved. Throws LinkUnavailable when HQ is off. */
     public static function deliver(string $system, array $p): int
     {
         if (self::$quiet) {
             return 0;
         }
         $model = Systems::loginModel($system);
-        $users = $model::query()->where('active', true)
-            ->where(fn ($q) => $q->where('is_admin', true)->orWhereIn('role', ($p['only'] ?? null) === 'managers'
-                ? ['admin', 'manager'] : array_merge(['admin'], Systems::roles($system))))
-            ->when($p['location_id'] ?? null, fn ($q, $loc) => $q->where(fn ($w) => $w->where('location_ref', $loc)->orWhereNull('location_ref')))
-            ->pluck('id');
+        $roles = ($p['only'] ?? null) === 'managers' ? ['admin', 'manager'] : ['admin', ...Systems::roles($system)];
+        $place = $p['location_id'] ?? null;
+        $users = Refs::fetch('staff')->filter(fn (Ref $s) => $s->active && ($s->payload['is_admin'] || in_array($s->payload['role'], $roles, true))
+            && ($place === null || ($s->payload['location_id'] ?? null) === null || strtolower($s->payload['location_id']) === strtolower($place)))
+            ->map(fn (Ref $s) => $model::fromHq($s->payload + ['id' => $s->id, 'name' => $s->name, 'email' => $s->code, 'active' => true]))->values();
         if ($users->isEmpty()) {
             return 0;
         }
@@ -111,16 +131,19 @@ final class Notices
         if ($url !== null) {
             $message->actions([Action::make('open')->label('Open')->url($url)->markAsRead()]);
         }
-        $data = json_encode($message->getDatabaseMessage() + ['from' => $p['from'] ?? $system]);
+        $data = $message->getDatabaseMessage() + ['from' => $p['from'] ?? $system];
+        $withLink = json_encode($data);
+        $withoutLink = json_encode(['actions' => []] + $data);
+        $managersOnly = ($p['link_only'] ?? null) === 'managers';
 
-        $ids = $users->mapWithKeys(fn ($id) => [Uuid::uuid5(Uuid::NAMESPACE_URL, "autobattery:notice:$system:{$p['key']}:$id")->toString() => $id]);
+        $ids = $users->mapWithKeys(fn ($user) => [Uuid::uuid5(Uuid::NAMESPACE_URL, "autobattery:notice:$system:{$p['key']}:{$user->getKey()}")->toString() => $user]);
         $db = DB::connection($system);
         $have = $db->table('notifications')->whereIn('id', $ids->keys()->all())->pluck('id')->map(fn ($id) => strtolower($id))->all();
         $rows = [];
-        foreach ($ids as $id => $userId) {
+        foreach ($ids as $id => $user) {
             if (! in_array($id, $have, true)) {
-                $rows[] = ['id' => $id, 'type' => DatabaseNotification::class, 'notifiable_type' => $model, 'notifiable_id' => $userId,
-                    'data' => $data, 'read_at' => null, 'created_at' => now(), 'updated_at' => now()];
+                $rows[] = ['id' => $id, 'type' => DatabaseNotification::class, 'notifiable_type' => $model, 'notifiable_id' => $user->getKey(),
+                    'data' => $managersOnly && ! $user->isManager() ? $withoutLink : $withLink, 'read_at' => null, 'created_at' => now(), 'updated_at' => now()];
             }
         }
         foreach (array_chunk($rows, 100) as $chunk) {

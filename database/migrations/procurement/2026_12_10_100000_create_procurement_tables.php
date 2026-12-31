@@ -69,9 +69,6 @@ return new class extends Migration
             $t->timestamps();
         });
 
-        // Copy of the HQ staff login: the location the staff member works at.
-        $s->table('users', fn (Blueprint $t) => $t->uuid('location_ref')->nullable());
-
         LinkTables::create($s);
     }
 
@@ -79,7 +76,6 @@ return new class extends Migration
     {
         $s = $this->schema();
         LinkTables::drop($s);
-        $s->table('users', fn (Blueprint $t) => $t->dropColumn('location_ref'));
         foreach (['receipts', 'purchase_order_lines', 'purchase_orders', 'suppliers'] as $name) {
             $s->dropIfExists($name);
         }

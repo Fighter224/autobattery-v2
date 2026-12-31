@@ -41,6 +41,9 @@ return [
         'sales' => Connections::for('SALES', 'mysql', 'autobattery_sales'),
         'accounting' => Connections::for('ACCOUNTING', 'pgsql', 'autobattery_accounting'),
 
+        // Another system's list while one page is made (App\Systems\Procurement\Models\Battery). Never a file.
+        'memory' => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '', 'foreign_key_constraints' => false],
+
         'sqlite' => [
             'driver' => 'sqlite',
             'url' => env('DB_URL'),

@@ -2,6 +2,7 @@
 
 namespace App\Systems\Accounting\Filament\Resources\OperatingExpenses\Pages;
 
+use App\Filament\ListTabs;
 use App\Support\Staff;
 use App\Systems\Accounting\Actions\Bills;
 use App\Systems\Accounting\Filament\Resources\OperatingExpenses\OperatingExpenseResource;
@@ -10,6 +11,8 @@ use Filament\Resources\Pages\ManageRecords;
 
 class ManageOperatingExpenses extends ManageRecords
 {
+    use ListTabs;
+
     protected static string $resource = OperatingExpenseResource::class;
 
     protected ?string $subheading = 'Running costs of each location. A manager approves each expense before it counts.';

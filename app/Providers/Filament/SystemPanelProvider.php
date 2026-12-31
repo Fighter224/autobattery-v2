@@ -7,6 +7,7 @@ use App\Filament\Pages\BackupRecovery;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Pages\LiveData;
 use App\Support\Systems;
+use Filament\Auth\Pages\EditProfile;
 use Filament\Enums\DatabaseNotificationsPosition;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
@@ -25,7 +26,7 @@ use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\HtmlString;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 
-/** One Filament panel per system, at /{system}, signing in against that system's own users table. */
+/** One Filament panel per system, at /{system}, signing in through HQ. */
 abstract class SystemPanelProvider extends PanelProvider
 {
     protected string $system;
@@ -48,6 +49,7 @@ abstract class SystemPanelProvider extends PanelProvider
 
         return $panel
             ->id($this->system)
+            ->profile($this->system === 'hq' ? EditProfile::class : null) // the others have no accounts of their own: HQ changes names and passwords
             ->path($this->system)
             ->authGuard($this->system)
             ->authPasswordBroker($this->system)
@@ -55,7 +57,6 @@ abstract class SystemPanelProvider extends PanelProvider
             ->brandLogo(fn () => view('filament.brand', ['system' => $this->system]))
             ->brandLogoHeight('2.25rem')
             ->login(Login::class)
-            ->profile()
             ->colors(['primary' => $this->colour, 'gray' => Color::Slate, 'success' => Color::Emerald, 'warning' => Color::Amber,
                 'danger' => Color::Rose, 'info' => Color::Sky])
             ->font('Inter')
@@ -64,6 +65,7 @@ abstract class SystemPanelProvider extends PanelProvider
             ->maxContentWidth(Width::Full)
             ->sidebarWidth('17rem')
             ->sidebarCollapsibleOnDesktop()
+            ->breadcrumbs(false)
             ->spa()
             ->unsavedChangesAlerts()
             ->globalSearchKeyBindings(['ctrl+k', 'command+k'])

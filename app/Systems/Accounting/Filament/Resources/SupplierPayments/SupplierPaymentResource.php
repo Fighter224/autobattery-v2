@@ -7,7 +7,6 @@ use App\Link\Refs;
 use App\Systems\Accounting\Models\SupplierPayment;
 use Filament\Resources\Resource;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 
 class SupplierPaymentResource extends Resource
@@ -35,7 +34,6 @@ class SupplierPaymentResource extends Resource
             TextColumn::make('reference_no')->label('Reference')->placeholder('—'),
             TextColumn::make('amount')->money('MYR', locale: 'ms_MY')->alignEnd(),
         ])->modifyQueryUsing(fn ($query) => $query->with('bill'))
-            ->filters([SelectFilter::make('method')->options(SupplierPayment::METHODS)])
             ->recordActions([ProofPicture::action(fn () => 'No picture was added.')])->defaultSort('paid_at', 'desc');
     }
 

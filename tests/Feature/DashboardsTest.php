@@ -7,7 +7,6 @@ use App\Filament\Widgets\ReportChart;
 use App\Filament\Widgets\SystemStats;
 use App\Link\Reports;
 use App\Models\Logins\HqUser;
-use App\Support\Systems;
 use App\Systems\Sales\Models\Invoice;
 use Filament\Facades\Filament;
 use Livewire\Livewire;
@@ -37,7 +36,7 @@ class DashboardsTest extends TestCase
 
         foreach (['procurement', 'inventory', 'sales', 'accounting'] as $system) {
             Filament::setCurrentPanel(Filament::getPanel($system));
-            $this->actingAs(Systems::loginModel($system)::where('email', 'hq@gmail.com')->firstOrFail(), $system);
+            $this->actingAs($this->person($system, 'hq@gmail.com'), $system);
             Livewire::test(SystemStats::class)->assertOk();
             Livewire::test(Attention::class)->assertOk();
             $this->get("/$system")->assertOk();

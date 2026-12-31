@@ -3,10 +3,11 @@
 namespace Tests\Feature;
 
 use App\Models\Logins;
-use App\Support\Systems;
-use App\Systems\Accounting\Actions\ReceiptsToBill;
 use App\Systems\Accounting\Filament\Resources\SupplierBills\Pages\ManageSupplierBills;
 use App\Systems\Accounting\Models\SupplierBill;
+use App\Systems\Inventory\Actions\Deliveries;
+use App\Systems\Inventory\Actions\StockLedger;
+use App\Systems\Inventory\Models\IncomingOrder;
 use App\Systems\Inventory\Models\Product;
 use App\Systems\Procurement\Actions\PurchaseOrders;
 use App\Systems\Procurement\Actions\SupplierPrices;
@@ -17,6 +18,7 @@ use App\Systems\Sales\Actions\Invoices;
 use App\Systems\Sales\Filament\Resources\Invoices\Pages\ManageInvoices;
 use App\Systems\Sales\Models\Customer;
 use App\Systems\Sales\Models\Invoice;
+use App\Systems\Sales\Models\Warranty;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\DB;
@@ -42,6 +44,7 @@ class PrintDocumentsTest extends TestCase
             'location_ref' => $branch, 'status' => 'draft']);
         $this->invoice->items()->create(['product_ref' => $product->id, 'sku' => 'AM-NS60', 'description' => 'Amaron NS60', 'quantity' => 2,
             'unit_price' => 250, 'net_amount' => 0]);
+        StockLedger::move($branch, $product->id, 'adjustment', 2);
         Invoices::issue($this->invoice);
 
         $supplier = Supplier::create(['name' => 'Amaron Malaysia', 'phone' => '03-1234567', 'payment_terms_days' => 30]);
@@ -55,7 +58,7 @@ class PrintDocumentsTest extends TestCase
     private function login(string $system): void
     {
         Filament::setCurrentPanel(Filament::getPanel($system));
-        $this->actingAs(Systems::loginModel($system)::where('email', 'aina@test.my')->firstOrFail(), $system);
+        $this->actingAs($this->person($system, 'aina@test.my'), $system);
     }
 
     public function test_invoice_view_and_print_look_like_an_invoice(): void
@@ -68,6 +71,23 @@ class PrintDocumentsTest extends TestCase
             ->assertOk()->assertSee(['Print / Save as PDF', 'INV-1', '012-3456789', 'RM 500.00'])->assertDontSee('class="ab-print"', false);
     }
 
+    public function test_invoice_shows_the_warranty_and_its_terms(): void
+    {
+        $this->travelTo('2026-12-31 10:00');
+        $product = Product::where('sku', 'AM-NS60')->firstOrFail();
+        $plan = Warranty::create(['name' => 'Six months', 'battery_brand' => 'Amaron', 'duration_months' => 6, 'max_mileage_km' => 25000, 'active' => true,
+            'terms' => '6 months or 25,000 km, whichever comes first.']);
+        $invoice = Invoice::create(['invoice_number' => 'INV-W', 'customer_id' => $this->invoice->customer_id, 'location_ref' => $this->invoice->location_ref, 'status' => 'draft']);
+        $invoice->items()->create(['product_ref' => $product->id, 'sku' => 'AM-NS60', 'description' => 'Amaron NS60', 'quantity' => 1,
+            'unit_price' => 250, 'net_amount' => 0, 'warranty_id' => $plan->id]);
+        StockLedger::move($invoice->location_ref, $product->id, 'adjustment', 1);
+        Invoices::issue($invoice);
+        $this->login('sales');
+        // Six months from 31 December is 30 June, not 1 July.
+        $this->get(route('documents.print', ['system' => 'sales', 'type' => 'invoice', 'id' => $invoice->id]))
+            ->assertOk()->assertSee(['Six months', '6 months or 25,000 km, whichever comes first', 'valid until 30 Jun 2027']);
+    }
+
     public function test_purchase_order_view_and_print_look_like_an_order(): void
     {
         $this->login('procurement');
@@ -78,25 +98,23 @@ class PrintDocumentsTest extends TestCase
             ->assertOk()->assertSee(['PO-77', '03-1234567']);
     }
 
-    public function test_supplier_bill_shows_goods_bill_and_defect_record_on_one_page(): void
+    public function test_supplier_bill_shows_the_defective_units_that_are_not_charged(): void
     {
-        $supplier = Supplier::firstWhere('name', 'Amaron Malaysia');
-        ReceiptsToBill::store(['receipt_id' => '0f9d1c2e-1111-4a5b-9c8d-000000000001', 'receipt_number' => 'GRN-9', 'po_number' => 'PO-77',
-            'supplier_id' => $supplier->id, 'supplier_name' => $supplier->name, 'payment_terms_days' => 30, 'location_id' => null,
-            'location_name' => 'Central warehouse', 'supplier_document' => 'DO-555', 'received_at' => today()->toDateString(),
-            'total_cost' => '800.00', 'good_total' => '800.00', 'defect_total' => '200.00',
-            'lines' => [['product_id' => 'x', 'product_name' => 'Amaron NS60', 'good_qty' => 4, 'defective_qty' => 1, 'defect_reason' => 'Dead cell', 'unit_cost' => '200.00']]]);
-        $goods = SupplierBill::where('kind', 'goods')->firstOrFail();
-        $defect = SupplierBill::where('kind', 'defects')->firstOrFail();
+        Deliveries::receive(IncomingOrder::find($this->order->id), 'DO-555', [$this->order->lines()->sole()->id => ['good' => 4, 'defective' => 1, 'reason' => 'Dead cell']], 'Ali');
+        $bill = SupplierBill::withoutGlobalScopes()->sole();
 
         $this->login('accounting');
-        foreach ([$goods, $defect] as $bill) {
-            Livewire::test(ManageSupplierBills::class)->mountAction(TestAction::make('view')->table($bill))
-                ->assertMountedActionModalSee(['Supplier bill', 'DO-555', 'GRN-9', 'Goods bill · to pay', 'Defect record · not to pay', 'DO-555-DEF',
-                    'Dead cell', 'RM 1,000.00', 'RM 800.00', 'RM 200.00', 'Balance due']);
-        }
-        $this->get(route('documents.print', ['system' => 'accounting', 'type' => 'supplier-bill', 'id' => $defect->id]))
+        Livewire::test(ManageSupplierBills::class)->mountAction(TestAction::make('view')->table($bill))
+            ->assertMountedActionModalSee(['Supplier bill', 'DO-555', 'GRN-', 'Good units · to pay', 'Defective units · not charged', 'A replacement comes with its own bill.',
+                'Dead cell', 'RM 1,000.00', 'RM 800.00', 'RM 200.00', 'Balance due']);
+        $this->get(route('documents.print', ['system' => 'accounting', 'type' => 'supplier-bill', 'id' => $bill->id]))
             ->assertOk()->assertSee(['DO-555', 'Approved for payment by']);
+
+        // Procurement off: the bill is Accounting's own and can still be paid; only what Procurement owns is missing.
+        config(['autobattery.pretend_offline' => ['procurement', 'inventory']]);
+        Livewire::test(ManageSupplierBills::class)->assertSee('Procurement is offline')->assertActionVisible(TestAction::make('pay')->table($bill))
+            ->mountAction(TestAction::make('view')->table($bill))
+            ->assertMountedActionModalSee(['DO-555', 'RM 800.00', 'Inventory is offline, so the batteries cannot be shown now']);
     }
 
     public function test_print_page_needs_a_sign_in_to_the_right_system(): void

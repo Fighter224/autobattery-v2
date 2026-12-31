@@ -8,6 +8,7 @@ use App\Support\Numbers;
 use App\Support\Proofs;
 use App\Support\Staff;
 use App\Systems\Sales\Actions\CounterSale;
+use App\Systems\Sales\Actions\Invoices;
 use App\Systems\Sales\Filament\Resources\Customers\CustomerResource;
 use App\Systems\Sales\Filament\Resources\Invoices\InvoiceResource;
 use App\Systems\Sales\Filament\Resources\Vehicles\VehicleResource;
@@ -15,7 +16,6 @@ use App\Systems\Sales\Models\Customer;
 use App\Systems\Sales\Models\Payment;
 use App\Systems\Sales\Models\Vehicle;
 use App\Systems\Sales\Models\Warranty;
-use Filament\Actions\Action;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -75,7 +75,7 @@ class NewSale extends Page
                         ->options(fn () => Refs::options('sales', 'location'))
                         // A branch account sells for its own branch only.
                         ->disabled(fn () => Staff::ownBranchOnly())->dehydrated()
-                        ->helperText(fn () => Staff::ownBranchOnly() ? 'Your account belongs to this branch.' : null),
+                        ->helperText(fn () => Staff::branchNote()),
                     Toggle::make('walk_in')->label('Walk-in customer (no details)')->live()->inline(false),
                     TextEntry::make('spacer')->hiddenLabel()->state(''),
                     Select::make('customer_id')->label('Customer')->searchable()->live()->columnSpan(2)
@@ -103,8 +103,18 @@ class NewSale extends Page
                         ->schema([
                             Select::make('product_ref')->label('Battery')->required()->searchable()->live()->columnSpan(5)
                                 ->options(fn () => $this->batteryOptions($this->data['location_ref'] ?? null))
+                                // One line for each battery: for more of the same, raise the quantity.
+                                ->disableOptionsWhenSelectedInSiblingRepeaterItems()
+                                // Out of stock is still listed, so the cashier can tell the customer, but it cannot be chosen.
+                                ->disableOptionWhen(fn (string $value) => $this->inStock($value) === 0, merge: true)
                                 ->afterStateUpdated(fn (?string $state, Set $set) => $set('unit_price', Refs::get('sales', 'product', $state)?->payload['selling_price'] ?? null)),
-                            TextInput::make('quantity')->label('Qty')->integer()->minValue(1)->default(1)->required()->live(onBlur: true)->columnSpan(1),
+                            TextInput::make('quantity')->label('Qty')->integer()->minValue(1)->default(1)->required()->live(onBlur: true)->columnSpan(1)
+                                ->rule(fn (Get $get) => function (string $attribute, $value, \Closure $fail) use ($get) {
+                                    $has = $this->inStock($get('product_ref'));
+                                    if ($has !== null && (int) $value > $has) {
+                                        $fail($has > 0 ? "Only $has in stock at this branch." : 'Out of stock at this branch.');
+                                    }
+                                }),
                             TextInput::make('unit_price')->label('Price each')->numeric()->minValue(0)->prefix('RM')->required()->live(onBlur: true)->columnSpan(2),
                             TextInput::make('discount')->numeric()->minValue(0)->default(0)->prefix('RM')->live(onBlur: true)->columnSpan(2),
                             Select::make('warranty_id')->label('Warranty')->columnSpan(2)->placeholder('None')
@@ -122,7 +132,10 @@ class NewSale extends Page
                 Step::make('Payment')->icon('heroicon-o-banknotes')->description('How they pay')->columns(3)->schema([
                     TextEntry::make('to_pay')->label('To pay')->size('lg')->weight('bold')->columnSpanFull()
                         ->state(fn (Get $get) => Numbers::money(self::total($get('items')))),
+                    Toggle::make('pay_later')->label('Customer pays later (fleet or workshop account)')->live()->inline(false)->columnSpanFull()
+                        ->helperText('Nothing is paid now. The full amount is taken later from Invoices.'),
                     ToggleButtons::make('method')->label('Paid by')->inline()->required()->live()->columnSpanFull()
+                        ->visible(fn (Get $get) => ! $get('pay_later'))
                         ->options(Payment::METHODS)
                         ->icons(['cash' => 'heroicon-o-banknotes', 'card' => 'heroicon-o-credit-card', 'transfer' => 'heroicon-o-building-library', 'ewallet' => 'heroicon-o-device-phone-mobile']),
                     TextInput::make('tendered')->label('Cash received')->numeric()->prefix('RM')->live(onBlur: true)
@@ -130,11 +143,8 @@ class NewSale extends Page
                     TextEntry::make('change')->label('Change to give')->weight('bold')->color('success')
                         ->visible(fn (Get $get) => $get('method') === 'cash' && ! $get('pay_later'))
                         ->state(fn (Get $get) => filled($get('tendered')) ? Numbers::money(max(0, (float) $get('tendered') - self::total($get('items')))) : '—'),
-                    InvoiceResource::referenceField(),
-                    InvoiceResource::proofField(fn (Get $get) => ! $get('pay_later') || (float) $get('amount') > 0)->columnSpan(2),
-                    Toggle::make('pay_later')->label('Customer pays later (fleet or workshop account)')->live()->inline(false)->columnSpanFull(),
-                    TextInput::make('amount')->label('Paid now (0 if nothing)')->numeric()->minValue(0)->prefix('RM')->default(0)->live(onBlur: true)
-                        ->visible(fn (Get $get) => (bool) $get('pay_later')),
+                    InvoiceResource::referenceField(fn (Get $get) => ! $get('pay_later')),
+                    InvoiceResource::proofField(fn (Get $get) => ! $get('pay_later'))->columnSpan(2),
                     Textarea::make('notes')->rows(2)->columnSpanFull(),
                 ]),
             ])->submitAction(new HtmlString(Blade::render('<x-filament::button type="submit" size="lg" icon="heroicon-o-check-circle">Complete sale</x-filament::button>'))),
@@ -144,14 +154,12 @@ class NewSale extends Page
     public function complete(): void
     {
         $data = $this->form->getState();
-        if (Staff::ownBranchOnly()) {
-            if (! Staff::locationId()) {
-                Notification::make()->title('Your account has no branch yet. Ask HQ to set your location.')->danger()->send();
+        if (Staff::ownBranchOnly() && ! Staff::locationId()) {
+            Notification::make()->title(Staff::NO_BRANCH)->danger()->send();
 
-                return;
-            }
-            $data['location_ref'] = Staff::locationId();
+            return;
         }
+        $data['location_ref'] = Staff::branchFor($data['location_ref'] ?? null);
         if (($data['method'] ?? null) === 'cash' && ! ($data['pay_later'] ?? false) && filled($data['tendered'] ?? null)
             && (float) $data['tendered'] < self::total($data['items'])) {
             Notification::make()->title('Cash received is less than the total.')->danger()->send();
@@ -160,7 +168,7 @@ class NewSale extends Page
         }
         try {
             // The picture is kept only when money is taken now, by a method other than cash.
-            $paysNow = ! ($data['pay_later'] ?? false) || (float) ($data['amount'] ?? 0) > 0;
+            $paysNow = ! ($data['pay_later'] ?? false);
             $proof = $paysNow && ($data['method'] ?? 'cash') !== 'cash' ? ($data['proof'] ?? null) : null;
             $invoice = Act::run(fn () => Proofs::with('sales', $proof,
                 fn (?string $path) => CounterSale::complete(['proof_path' => $path] + $data, Staff::id())), 'Sale recorded');
@@ -168,14 +176,16 @@ class NewSale extends Page
             return;
         }
 
-        Notification::make()->title("$invoice->invoice_number · ".Numbers::money($invoice->net_total))
-            ->body($invoice->status === 'completed' ? 'Paid and completed. Inventory has taken the batteries out of stock.'
-                : 'Still to pay: '.Numbers::money($invoice->balance()).'. Take the rest later from Invoices.')
-            ->success()->persistent()
-            ->actions([Action::make('view')->label('Open invoice')->url(InvoiceResource::getUrl(parameters: ['tableSearch' => $invoice->invoice_number]))])
-            ->send();
-        $this->stock = null;
-        $this->mount();
+        $change = $paysNow && ($data['method'] ?? 'cash') === 'cash' && filled($data['tendered'] ?? null) ? (float) $data['tendered'] - (float) $invoice->net_total : 0;
+        $notice = Notification::make()->success()->title("$invoice->invoice_number · ".Numbers::money($invoice->net_total))
+            ->body(match (true) {
+                $invoice->status !== 'completed' => 'Still to pay: '.Numbers::money($invoice->balance()).'. Take the full payment later from Invoices.',
+                $change > 0 => 'Change to give: '.Numbers::money($change),
+                default => 'Paid and completed. Inventory has taken the batteries out of stock.',
+            });
+        ($change > 0 ? $notice->persistent() : $notice)->send();
+        // The invoice opens by itself, ready to print for the customer.
+        $this->redirect(InvoiceResource::openUrl($invoice));
     }
 
     private function stockAt(?string $locationId): ?array
@@ -188,14 +198,25 @@ class NewSale extends Page
         return $this->stock;
     }
 
+    /** Units of a battery at the chosen branch. Null when no battery is chosen or Inventory cannot be reached. */
+    private function inStock(?string $productId): ?int
+    {
+        $stock = blank($productId) ? null : $this->stockAt($this->data['location_ref'] ?? null);
+
+        return $stock === null ? null : max(0, $stock[$productId] ?? 0);
+    }
+
     /** Batteries in stock at the branch first, with how many are there and the price. */
     private function batteryOptions(?string $locationId): array
     {
         $stock = $this->stockAt($locationId);
         $options = [];
-        foreach (Refs::query('sales', 'product')->where('active', true)->orderBy('name')->get() as $p) {
-            $has = $stock === null ? null : ($stock[$p->id] ?? 0);
-            $label = $p->name.' · '.Numbers::money($p->payload['selling_price'] ?? 0).($has === null ? '' : " · $has in stock");
+        foreach (Refs::all('sales', 'product')->where('active', true)->sortBy('name') as $p) {
+            if (! Invoices::hasPrice($p)) {
+                continue; // Inventory has not set its selling price yet
+            }
+            $has = $stock === null ? null : max(0, $stock[$p->id] ?? 0);
+            $label = $p->name.' · '.Numbers::money($p->payload['selling_price'] ?? 0).($has === null ? '' : ($has > 0 ? " · $has in stock" : ' · out of stock'));
             $options[$has === 0 ? 'Not in stock at this branch' : 'In stock'][$p->id] = $label;
         }
 

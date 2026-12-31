@@ -1,9 +1,11 @@
 <?php
 
 use App\Support\Systems;
+use App\Systems\Accounting\Filament\Pages\ProfitLoss;
 use App\Systems\Accounting\Models\SupplierBill;
 use App\Systems\Procurement\Models\PurchaseOrder;
 use App\Systems\Sales\Models\Invoice;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 // The start page lists the systems on this computer.
@@ -26,3 +28,19 @@ Route::get('/print/{system}/{type}/{id}', function (string $system, string $type
 
     return view('documents.print', ['view' => $view, 'data' => [$key => $record], 'title' => $record->{$label}]);
 })->name('documents.print');
+
+// Accounting's profit and loss on paper, for the period and branch chosen on the page.
+Route::get('/print/accounting/profit-loss', function (Request $request) {
+    abort_unless(Systems::runsHere('accounting'), 404);
+    abort_unless(auth('accounting')->check(), 403);
+    $report = ProfitLoss::paper($request->query());
+
+    return view('documents.print', ['view' => 'documents.profit-loss', 'data' => $report, 'title' => 'Profit and loss '.$report['label']]);
+})->name('documents.profit-loss');
+
+// Messages sent before these pages' addresses were corrected still carry the old ones (they are kept for 30 days).
+if (Systems::runsHere('inventory')) {
+    Route::get('/inventory/incoming-orders', fn (Request $request) => redirect('/inventory/deliveries?'
+        .http_build_query(['search' => $request->query('search'), 'tab' => 'all'])));
+    Route::get('/inventory/stock-balances', fn (Request $request) => redirect('/inventory/stock?'.http_build_query(['search' => $request->query('search')])));
+}

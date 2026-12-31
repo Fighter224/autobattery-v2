@@ -5,6 +5,7 @@ namespace App\Systems\Inventory\Actions;
 use App\Systems\Inventory\Models\Product;
 use App\Systems\Inventory\Models\StockBalance;
 use App\Systems\Inventory\Models\StockMovement;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -84,17 +85,21 @@ final class StockLedger
             foreach ($p['items'] as $item) {
                 self::move($p['location_id'], $item['product_id'], 'sale', -(int) $item['quantity'], [
                     'source_system' => 'sales', 'source_ref' => $p['invoice_id'], 'reference_label' => $p['invoice_number'],
+                    'occurred_at' => isset($p['issued_at']) ? Carbon::parse($p['issued_at']) : now(),
                 ]);
             }
         });
     }
 
-    /** Event from Sales: an issued invoice was cancelled, the batteries are back. */
+    /** Event from Sales: an issued invoice was cancelled, the batteries are back at the cost they left with. */
     public static function returnSale(array $p): void
     {
         DB::connection('inventory')->transaction(function () use ($p) {
             foreach ($p['items'] as $item) {
+                $cost = StockMovement::where(['location_ref' => $p['location_id'], 'product_id' => $item['product_id'], 'movement_type' => 'sale',
+                    'source_ref' => $p['invoice_id']])->value('unit_cost');
                 self::move($p['location_id'], $item['product_id'], 'return', (int) $item['quantity'], [
+                    'unit_cost' => $cost,
                     'source_system' => 'sales', 'source_ref' => $p['invoice_id'], 'reference_label' => $p['invoice_number'].' cancelled',
                 ]);
             }

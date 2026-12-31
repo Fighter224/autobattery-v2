@@ -5,12 +5,14 @@ Five linked systems for a car battery business. Each system has its own database
 | System | Database | Business tables | What it does |
 |---|---|---|---|
 | HQ | PostgreSQL | locations, users, backup_schedules | Locations and staff logins for every system; live figures from all systems; when each system backs up |
-| Procurement | SQL Server | suppliers, supplier_products, purchase_orders, purchase_order_lines, receipts, receipt_lines | Buying from suppliers at their listed prices; goods received notes (GRN) |
-| Inventory | MySQL | products, stock_balances, stock_movements, transfers, transfer_lines, incoming_orders, incoming_order_lines, deliveries, delivery_lines | Products, stock at every location, transfers, receiving deliveries |
+| Procurement | SQL Server | suppliers, supplier_products, purchase_orders, purchase_order_lines, receipts | Buying from suppliers at their listed prices; goods received notes (GRN) |
+| Inventory | MySQL | products, stock_balances, stock_movements, transfers, transfer_lines, deliveries, delivery_lines | Products, stock at every location, transfers, receiving deliveries |
 | Sales | MySQL | customers, vehicles, invoices, invoice_items, payments, warranties | Selling batteries at the branches |
 | Accounting | PostgreSQL | supplier_bills, supplier_payments, operating_expenses | Paying suppliers, running costs, profit & loss |
 
-27 business tables in total (HQ 3, Procurement 6, Inventory 9, Sales 6, Accounting 3). Procurement, Inventory, Sales and Accounting also have a `notifications` table for the bell, so 31 tables with those. Every system also has the app's own tables (`users`, `link_outbox`, `link_references` and so on), which are not counted here.
+24 business tables in total (HQ 3, Procurement 5, Inventory 7, Sales 6, Accounting 3). Procurement, Inventory, Sales and Accounting also have a `notifications` table for the bell, so 28 tables with those. Every system also has the app's own tables (`link_outbox`, `sessions`, `cache` and so on), which are not counted here.
+
+Each record is kept by one system only. The others read it from its owner through the API when they need it; they keep its ID, never a copy. Only HQ has a `users` table.
 
 The ERD, with labelled relationships and business rules, is `docs/erd/AutoBattery-v2-ERD.drawio` (A1 landscape). A clean version without the rules is `docs/erd/AutoBattery-v2-ERD-Clean.drawio`. Open both with [draw.io](https://app.diagrams.net). **The ERD drawings have not been updated yet** for the tables added in December (supplier price list, deliveries, GRN lines, defect bills, payment pictures, notifications, backup schedule). Every table and column added or changed since then is listed in [CHANGELOG-TABLES.md](CHANGELOG-TABLES.md).
 
@@ -76,7 +78,7 @@ Leave the other lines as they are. Save the file.
 
 ```bash
 php artisan autobattery:install --demo
-php artisan serve
+php artisan autobattery:serve
 ```
 
 The first command creates your system's database and loads three months of made-up business. It also prints a few "not updated" lines, because the other systems aren't connected yet. **That is normal.**
@@ -85,35 +87,34 @@ Open http://127.0.0.1:8000. Only your system is listed. Press `Ctrl+C` in the te
 
 ### 5. Sign in
 
-Use your system's own account. Every password is `autobattery123`.
+Staff accounts exist only at HQ (HQ → Staff). The other systems have no `users` table: they ask HQ at every sign-in, so **HQ must be on to sign in**. Every password is `autobattery123`.
 
-| System | Use this now | For later, needs HQ |
-|---|---|---|
-| Procurement | `procurement@gmail.com` | `procurement.hq@gmail.com` |
-| Inventory | `inventory@gmail.com` | `inventory.hq@gmail.com` |
-| Sales | `sales@gmail.com` | `sales.hq@gmail.com` |
-| Accounting | `accounting@gmail.com` | `accounting.hq@gmail.com` |
+| System | Sign in with |
+|---|---|
+| HQ | `hq@gmail.com` |
+| Procurement | `procurement@gmail.com` |
+| Inventory | `inventory@gmail.com` |
+| Sales | `sales@gmail.com` |
+| Accounting | `accounting@gmail.com` |
 
-HQ itself uses `hq@gmail.com`. In any other system, that account needs HQ to be on, like everyone in HQ → Staff. HQ checks these accounts at every sign-in; people already signed in stay signed in when HQ goes off.
+These five are administrators, so each can open every system. Change their passwords at HQ before using the app for real or on a shared network.
 
-These are demo logins, the same in every copy. Change them before using the app for real or on a shared network.
+People already signed in can go on working when HQ goes off. A person switched off at HQ is signed out everywhere within five minutes.
 
 ### 6. Check that it works
 
 | Do this | You should see |
 |---|---|
-| Sign in with your system's own account | Your dashboard, with figures and charts |
-| Open the other pages in the menu | Your system's records |
-| Open **Other systems (live)** | "Data can't be fetched". Normal: the others aren't connected yet |
-| Sign out, then sign in with the `.hq` account | "HQ can't be reached". Normal: HQ isn't connected yet |
+| Open your system's address | The sign-in page |
+| Sign in while HQ is off or not connected yet | "HQ can't be reached". Normal: every sign-in is checked by HQ |
+| Sign in when HQ is on | Your dashboard, with figures and charts |
 
-If you see all four, your computer is ready. Next: [Run it on five computers](#run-it-on-five-computers).
+If you see the first two, your computer is ready. Next: [Run it on five computers](#run-it-on-five-computers).
 
 ### Run all five on one computer
 
 For the person who tests everything together. Skip step 3, so `.env` keeps all five systems, and do the rest. Then:
 
-- Run `php artisan schedule:work` in a second terminal, to keep the systems in sync.
 - Run `php artisan autobattery:check`. All five should say `OK`.
 - To make systems look switched off, set `LINK_PRETEND_OFFLINE=hq,inventory` in `.env` and restart `php artisan serve`. Empty it again afterwards.
 
@@ -125,7 +126,7 @@ For the person who tests everything together. Skip step 3, so `.env` keeps all f
 | `could not find driver` | Turn on `pdo_sqlite` in `php.ini` (step 1) |
 | Composer says `ext-intl` or `ext-zip` is missing | Turn it on in `php.ini` (step 1) |
 | `No application encryption key` | Run `php artisan key:generate` |
-| Port 8000 is in use | Run `php artisan serve --port=8001` and open that port instead |
+| Port 8000 is in use | Run `php artisan autobattery:serve --port=8001` and open that port instead |
 | The home page lists all five systems, or the wrong one | Check the two lines in `.env` (step 3), restart `php artisan serve`, and run `php artisan autobattery:install --demo` |
 | "There is already data here" | Run `php artisan autobattery:install --fresh --demo` (this deletes all data and starts over) |
 | A change in `.env` does nothing | Stop `php artisan serve` and start it again |
@@ -133,7 +134,7 @@ For the person who tests everything together. Skip step 3, so `.env` keeps all f
 
 ## Import the example data by hand
 
-`php artisan autobattery:install --demo` loads the example data for you. To import it yourself instead, use these ready-made files. Each has the tables, the logins and three months of made-up business (September to December 2026):
+`php artisan autobattery:install --demo` loads the example data for you. To import it yourself instead, use these ready-made files. Each has the tables and three months of made-up business (September to December 2026):
 
 | Database | Folder |
 |---|---|
@@ -191,14 +192,16 @@ Copy `.env.example` to `.env` and fill in the database settings. It expects Post
    Inventory ────────────────────────▶ Procurement, Sales
             suppliers
    Procurement ──────────────────────▶ Accounting
-            order sent / closed (events po.ordered, po.closed)
+            orders to receive (read live); order placed (event po.ordered, for the bell)
    Procurement ──────────────────────▶ Inventory (delivery to expect)
             delivery received, good and defective (event delivery.received)
    Inventory ────────────────────────▶ Procurement (GRN made)
             GRN posted (event receipt.posted)
-   Procurement ──────────────────────▶ Accounting (goods bill + defects record)
+   Procurement ──────────────────────▶ Accounting (bill for the good units)
             invoice issued / cancelled (event)
    Sales ────────────────────────────▶ Inventory (stock goes down / back up)
+            costs of batteries changed (event costs.changed)
+   Procurement ──────────────────────▶ Inventory (message to its managers)
             pictures of payments (event proof.stored)
    Sales, Accounting ────────────────▶ HQ (a copy of each)
             messages for the bell (event notify)
@@ -211,11 +214,12 @@ Copy `.env.example` to `.env` and fill in the database settings. It expects Post
    every system ◀────────────────────▶ the systems that need them (Other systems (live))
 ```
 
-- **Shared lists** (locations, staff, products, suppliers, the backup schedule) are copied into each system's `link_references` table, or into `users` for staff logins. Staff use the same email and password in every system they are allowed into, and HQ checks it when they sign in.
+- **Shared lists** (locations, staff, products, suppliers, the backup schedule) are read from the system that owns them each time a page needs them, and never saved. A change at the owner shows straight away. When the owner is off, its names show as "Procurement is offline" (or "HQ is offline"); your own records, amounts and buttons still work. Things that need the owner's list, such as choosing a product for a new sale, wait until it is back.
+- **Sign-in**: staff use the same email and password in every system they are allowed into. HQ checks it and never sends the password. Records keep the person's HQ number (`created_by`, `recorded_by` and so on).
 - **Events** are saved in the sender's `link_outbox` table in the same transaction as the business change, then sent. If the other system is offline, the sale or delivery still goes through. The event waits and is sent by the next sync. Every event is safe to receive twice.
-- **Sync** runs every minute (`php artisan schedule:work`, or a cron job running `php artisan schedule:run`). Each dashboard also has a **Sync now** button.
+- **Sync** runs every minute (`php artisan schedule:work`, or a cron job running `php artisan schedule:run`). Each dashboard also has a **Check again** button, which shows which systems are online and sends what is waiting.
 
-- **Deliveries**: Procurement tells Inventory what is coming, Inventory counts it in (good and defective), Procurement makes the GRN, and Accounting gets the bills. Each step is an event, so it waits if the next system is off. See [Deliveries and defects](#deliveries-and-defects).
+- **Deliveries**: Inventory reads the open purchase orders from Procurement and counts the goods in (good and defective), Procurement makes the GRN, and Accounting gets the bill. Inventory needs Procurement to be on to receive. After that each step is an event, so it waits if the next system is off. What is still to come is always worked out from Inventory's own count, so the same goods can't be received twice while a message waits. See [Deliveries and defects](#deliveries-and-defects).
 - **Pictures** of payments stay on the computer where they were taken, and a copy is sent to HQ. See [Pictures of payments](#pictures-of-payments).
 - **Notifications** between systems are events too (`notify`), so a message waits while the other system is off. HQ has no bell. See [Notifications](#notifications).
 - **Live tables**: **Other systems (live)** in every menu reads another system's table at that moment, and saves nothing. If the other system doesn't answer, it shows "Data can't be fetched" with a **Try again** button. `app/Link/Tables.php` sets which tables and columns are shared, and which systems are offered them.
@@ -231,10 +235,16 @@ One route, `POST /link/{system}/{action}` (`routes/link.php`), with the header `
 | `summary` | every system | `branch` (optional) | dashboard figures |
 | `report` | every system | `name`, `branch` (optional) | one dashboard chart |
 | `figures` | Sales, Inventory | `name`, `from`, `to`, `branch` (optional) | money figures for a period (sales, cost of sales, invoice totals), for Accounting's reports |
-| `login` | HQ | `email`, `password` | the staff record, or nothing if refused |
-| `feed.locations`, `feed.staff`, `feed.backup_schedule` | HQ | – | full list to copy |
-| `feed.products` | Inventory | – | full list to copy |
-| `feed.suppliers` | Procurement | – | full list to copy |
+| `login` | HQ | `email`, `password` | the staff record without the password, or nothing if refused |
+| `staff` | HQ | `id` | one staff record, to check that someone signed in is still allowed |
+| `feed.locations`, `feed.staff`, `feed.backup_schedule` | HQ | – | the full list |
+| `feed.products` | Inventory | – | the full list |
+| `feed.suppliers` | Procurement | – | the full list |
+| `feed.orders` | Procurement | – | purchase orders for Inventory to receive: every open one, and the newest 500 that ended |
+| `feed.receipts` | Procurement | `ids` | the goods received notes behind supplier bills |
+| `feed.deliveries` | Inventory | `ids` | what was counted in those deliveries (same ids) |
+| `feed.defects` | Inventory | – | every defective battery found, for Procurement's Defects page |
+| `feed.costs` | Procurement | – | what each battery costs now (its highest current supplier cost), for Inventory |
 | `stock` | Inventory | `location_id` | units on hand per battery |
 | `backup.store`, `backup.list`, `backup.get` | HQ | `system`, and `data` + `sha256` or `id` | save, list or fetch a system's backup |
 | `backup.make` | every system except HQ | – | its whole database, compressed |
@@ -254,20 +264,31 @@ Open http://localhost:8080. To look inside the databases with DBeaver, connect t
 
 ## Making a sale
 
-In Sales, **New sale** (first in the menu, and a button on the dashboard) takes the cashier through three steps: customer (or walk-in) → batteries → payment. The battery list shows each battery's price and how many are in stock at the branch, asked live from Inventory. **Complete sale** records the invoice, takes the batteries out of stock, records the payment and works out the change. A fleet or workshop customer can pay later; their invoice stays open under Invoices until it is paid. If Inventory is offline, the sale still goes through, and the stock change is sent when the link is back.
+In Sales, **New sale** (first in the menu, and a button on the dashboard) takes the cashier through three steps: customer (or walk-in) → batteries → payment. The battery list shows each battery's price and how many are in stock at the branch, asked live from Inventory. A battery with none in stock is listed but can't be chosen, and a sale can't be for more than the branch has; issuing a draft invoice checks the same. **Complete sale** records the invoice, takes the batteries out of stock, records the payment and works out the change, then opens the invoice, ready to print. Under each battery the invoice shows its warranty: the plan, its terms and the date it is valid until. Invoices, purchase orders and supplier bills print in black on white. A fleet or workshop customer can pay later; their invoice stays open under Invoices until it is paid. Sales takes no part payments: an invoice is always paid in full. The same goes for supplier bills in Accounting. If Inventory is offline, the sale still goes through, and the stock change is sent when the link is back.
 
 ## Deliveries and defects
 
-1. **Procurement** makes a purchase order. The products and their costs come from the supplier's price list (see below). **Mark as ordered** sends it to Inventory.
-2. **Inventory → Deliveries to receive** lists what is coming to each location. When the lorry arrives, **Receive** asks for the supplier's delivery order or invoice number and, for each battery, how many are good and how many are defective (with a reason). Only the good ones go into stock. A delivery can come in parts.
-3. **Procurement → Receipts** gets the goods received note (GRN) by itself, with the good and defective units and who received them. Defective units are still owed, so the order stays "partly received" until replacements come, or until Procurement uses **Close (rest will not come)**.
-4. **Accounting → Supplier bills** gets two bills by itself: one for the good units, to pay by the supplier's payment terms, and one "Record" bill for the defective units. The record is never paid and is not counted in what is owed. It is there to show the supplier what was sent back. There is no "New supplier bill" button: every bill comes from a delivery. Opening either bill shows both on one page, like a paper bill, with a Print button.
+1. **Procurement** makes a purchase order. It is always delivered to the central warehouse; branches get their stock by transfer. The products and their costs come from the supplier's price list (see below). The form asks what happens next: **Save as draft** (can still be edited, Inventory is not told) or **Order now**, which tells Inventory automatically. A draft is ordered later with **Mark as ordered**.
+2. **Inventory → Deliveries to receive** lists what is coming to the warehouse. When the lorry arrives, **Receive** fills in the document number (from the order number; change it if the supplier's paper has its own, as the supplier bill gets the same number). For each battery, type how many arrived and how many are defective (with a reason); the good units are worked out. It can't be submitted until the numbers are right. Only the good ones go into stock. A delivery can come in parts.
+3. **Procurement → Receipts** gets the goods received note (GRN) by itself, with the good and defective units and who received them. If Inventory chose **Supplier will replace**, defective units are still owed and the order stays "partly received" until the replacement comes (received on the same order, with its own GRN and bill), or until Procurement uses **Close (rest will not come)**. With **No replacement** they are no longer waited for. **Procurement → Defects** lists every defective battery with its supplier, reason and status (waiting, replaced, no replacement); the status changes by itself.
+4. **Accounting → Supplier bills** gets one bill by itself, for the good units, to pay by the supplier's payment terms. Defective units are not charged: opening the bill shows them with their reason, and Procurement follows the replacement. When the replacement arrives it gets its own bill. A delivery with only defective units has no bill. There is no "New supplier bill" button: every bill comes from a delivery. A bill opens like a paper bill, with a Print button.
 
 Each step tells the next system through the bell.
 
 ## Supplier price list
 
 In Procurement, **Suppliers → Products & prices** lists the batteries a supplier sells and what each costs. A purchase order offers only that supplier's batteries, and takes the cost from the list. Changing a price later doesn't change orders already made. A warning is shown (but it can still be saved) when a cost is zero or not below the selling price. Only managers and admins can add products or change costs; storekeepers can see the list and make purchase orders from it.
+
+**Battery costs** shows the same prices the other way round: every battery, with each supplier's cost under it, cheapest first. Batteries no supplier has a cost for are under **Needs cost**.
+
+## New batteries and selling prices
+
+1. **Inventory → Products → New product** adds the battery, without a price. Procurement gets a message to add its cost.
+2. **Procurement → Battery costs** (the message's Open button goes straight to the battery) sets what a supplier charges. A battery can have several suppliers, each with its own cost. The battery can be ordered from then on. Inventory reads the cost straight away, and its managers get the message within about two minutes.
+3. **Inventory's managers** get a message with the cost and a suggested price (cost + 30%, rounded up; `MARKUP_PERCENT` in `.env`). **Set price** shows the cost, the suggestion and the profit. Storekeepers can't set prices.
+4. **Sales** can sell the battery once it has a price. Products without one are under the **Needs price** tab.
+
+When a cost changes later, managers get a message to check the price; the price itself never changes on its own. With more than one supplier, the highest current cost is used.
 
 ## Profit & loss and Sales invoices
 
@@ -281,6 +302,10 @@ For e-wallet and bank transfer payments, Sales asks for a picture (a screenshot 
 
 **View picture** opens it. Pictures are saved on the system's own computer, under `storage/app/private/proofs/`, and a copy is sent to HQ. If the computer's files are lost, a restore from **Backup & recovery** brings the pictures back from HQ. JPG, PNG and WebP up to 5 MB are accepted; with PHP's `gd` they are made smaller (at most 1600 px), which also removes the photo's location data.
 
+## Finding records in a list
+
+Each list has tabs at the top for its main choice (status, type, brand, payment method), with how many records each has. Longer choices, such as location, supplier or customer, are dropdowns above the list, and the numbers on the tabs follow them.
+
 ## Notifications
 
 Procurement, Inventory, Sales and Accounting have a bell at the top. It shows:
@@ -288,9 +313,9 @@ Procurement, Inventory, Sales and Accounting have a bell at the top. It shows:
 - the steps of a delivery (order coming, delivery received, bills made),
 - a running cost waiting for a manager,
 - low stock at a location, supplier bills due within 3 days, and invoices unpaid for 30 days (checked every hour, at most once a day each),
-- messages from staff: **Send to another system** on a purchase order, stock balance, invoice or supplier bill writes a short message to another system, with a link back to that record.
+- messages from staff: **Send to another system** on a purchase order, stock balance, invoice or supplier bill writes a short message to another system, with a link to that record. The automatic messages need no such step.
 
-Each message has an **Open** button that goes to the record, in the same system or in another one (using the addresses in `.env`). Messages for another system wait in the outbox while it is off. Messages older than 30 days are deleted. HQ has no bell.
+Most messages have an **Open** button that goes to the record, in the same system or in another one (using the addresses in `.env`). Messages for another system wait in the outbox while it is off. Messages older than 30 days are deleted. HQ has no bell.
 
 ## Dashboards
 
@@ -339,7 +364,7 @@ The schedule is shared with every system through the link. A computer that was o
 
 3. Check that `AUTOBATTERY_SYSTEMS` and `DB_CONNECTION` name the one system this computer runs (on the HQ computer, `hq`). Set its database settings (`SALES_DB_*`) if it doesn't use SQLite.
 4. Run `php artisan autobattery:install --fresh --demo` on all five, so the records match. **This deletes the data in that computer's system.**
-5. Run `php artisan serve --host=0.0.0.0`, and `php artisan schedule:work` in a second terminal. Allow port 8000 through the firewall on the ZeroTier network. On Linux, use `PHP_CLI_SERVER_WORKERS=4 php artisan serve --host=0.0.0.0 --no-reload`, so HQ can answer others while its own dashboard is loading.
+5. Run `php artisan autobattery:serve`. It starts the pages (port 8000), the answers to the other systems (port 8010) and the every-minute sync, in one terminal. Allow both ports through the firewall on the ZeroTier network. Don't use plain `php artisan serve` for this: on Windows it handles one request at a time, so two systems asking each other at the same moment would both wait until they give up.
 6. Run `php artisan autobattery:check`. It tests the link to every system and says what is wrong.
 
 ### Our ZeroTier test
@@ -365,21 +390,34 @@ On each laptop:
    ```
 
 2. In `.env`, change the two `CHANGE_ME` lines to your system (table above), and set `LINK_TOKEN=` to the token Idris sends you. The token is never put on GitHub.
-3. On Windows, make the ZeroTier network **Private** (Settings → Network & internet → the ZeroTier network), so the others can reach port 8000. Check with `ping 10.171.223.129`.
+3. On Windows, make the ZeroTier network **Private** (Settings → Network & internet → the ZeroTier network), so the others can reach ports 8000 and 8010. Check with `ping 10.171.223.129`.
 4. Install in this order: HQ first, then Inventory and Procurement, then Sales and Accounting.
 
    ```bash
    php artisan autobattery:install --fresh --demo
    ```
 
-5. Start the app in one terminal and the sync in a second:
+5. Start the app. One command runs the pages, the answers to the other systems and the sync:
 
    ```bash
-   php artisan serve --host=0.0.0.0
-   php artisan schedule:work
+   php artisan autobattery:serve
    ```
 
-6. When all five are running, run `php artisan autobattery:check`. Every line should say `OK`. A `timed out` line means that laptop's app isn't running, or its firewall blocks port 8000.
+   Keep HQ's laptop on: without it nobody can sign in anywhere.
+
+6. When all five are running, run `php artisan autobattery:check`. Every line should say `OK`. A `timed out` line means that laptop's app isn't running, or its firewall blocks ports 8000 and 8010.
+
+### Updating to the version without copied tables
+
+Until December 2026 every system kept its own copy of `users`, and of the shared lists in `link_references`. Inventory also kept a copy of Procurement's orders (`incoming_orders`, `incoming_order_lines`), and Procurement a copy of Inventory's counts (`receipt_lines`). The update removes them. No other data is lost.
+
+1. HQ first: `git pull`, then `php artisan autobattery:install`. Leave HQ running.
+2. Inventory second, with HQ on. Leave it running too.
+3. Then Procurement, Sales and Accounting: `git pull`, then `php artisan autobattery:install`. (Procurement checks that Inventory has every received line before it removes its own copy.)
+
+**Never use `--fresh` for this: it deletes your data.** Start each laptop with `php artisan autobattery:serve`.
+
+The update saves a backup on the laptop, then changes who did what (orders, payments and so on) to the person's HQ number, matched by email. If HQ is off, or someone in the old table has no account at HQ, it stops and changes nothing. Afterwards sign in with an HQ account; passwords changed in the old tables no longer count. A laptop where `users` was already deleted by hand can be updated the same way. Backups made before the update can't be restored into the new version.
 
 The link uses plain HTTP, and HQ sign-ins send the password through it. Use it only on a private, encrypted network such as ZeroTier, or put HTTPS in front.
 
@@ -400,14 +438,15 @@ Each staff account belongs to one location (set in HQ → Staff). Cashiers work 
 
 | Command | What it does |
 |---|---|
-| `php artisan test` | Tests every screen and the full buy → receive (good and defective) → sell → bill flow, price lists, profit & loss, payment pictures, notifications, live tables, both kinds of sign-in, backup and recovery with the schedule, and a system being offline |
+| `php artisan autobattery:serve` | Runs the pages, the answers to the other systems and the sync, in one terminal |
+| `php artisan test` | Tests every screen and the full buy → receive (good and defective) → sell → bill flow, price lists, profit & loss, payment pictures, notifications, live tables, sign-in through HQ, backup and recovery with the schedule, and a system being offline |
 | `php artisan autobattery:install --demo` | Sets up this computer's systems with the ready-made example business |
 | `php artisan autobattery:backup` | Backs up this computer's systems to HQ |
 | `php artisan autobattery:check` | Tests the link to every system |
 | `php artisan autobattery:move-from-sqlite` | After switching a system from SQLite to MySQL, PostgreSQL or SQL Server (and running `autobattery:install`), copies its data from the old SQLite file into the new database |
 | `php artisan autobattery:install --fresh` | Deletes and recreates the databases of the systems on this computer |
 | `php artisan autobattery:demo` | Fills empty systems with about three months of made-up business, made through the real actions |
-| `php artisan autobattery:sync` | Sends waiting events and refreshes the shared lists |
+| `php artisan autobattery:sync` | Sends waiting events |
 | `php artisan autobattery:notify-daily` | Makes today's low stock, bills due and unpaid invoice messages (runs every hour by itself) |
 | `php scripts/build-sql.php` | Rebuilds `database/sql/` from the migrations (no database server needed) |
 | `php scripts/build-demo-sql.php` | Rebuilds `database/sql/*/demo/` from SQLite databases filled by `autobattery:demo` |

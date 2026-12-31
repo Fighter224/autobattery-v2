@@ -2,6 +2,7 @@
 
 namespace App\Systems\Procurement\Filament\Resources\Suppliers\Pages;
 
+use App\Filament\ListTabs;
 use App\Link\Refs;
 use App\Support\Staff;
 use App\Systems\Procurement\Actions\SupplierPrices;
@@ -18,13 +19,15 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Database\Eloquent\Builder;
 
 /** The supplier's price list: batteries it sells and what each costs. Purchase orders take their cost from here. */
 class ManageSupplierProducts extends ManageRelatedRecords
 {
+    use ListTabs;
+
     protected static string $resource = SupplierResource::class;
 
     protected static string $relationship = 'products';
@@ -38,7 +41,7 @@ class ManageSupplierProducts extends ManageRelatedRecords
 
     public function getSubheading(): ?string
     {
-        return 'Purchase orders to this supplier can only use these products, at these costs. Products come from Inventory.'
+        return 'Purchase orders to this supplier can only use these products, at these costs. Products come from Inventory, which gets the cost from here to set the selling price.'
             .(Staff::isManager() ? '' : ' Only managers and admins can change prices.');
     }
 
@@ -52,7 +55,7 @@ class ManageSupplierProducts extends ManageRelatedRecords
                 ->disabled(fn (?SupplierProduct $record) => $record !== null)->live(),
             TextInput::make('unit_cost')->label('Cost from this supplier')->numeric()->minValue(0)->prefix('RM')->required()->live(onBlur: true)
                 ->hint(fn (Get $get, $state) => SupplierPrices::warning($get('product_ref'), $state))->hintColor('warning')
-                ->helperText(fn (Get $get) => ($p = Refs::get('procurement', 'product', $get('product_ref'))) && isset($p->payload['selling_price'])
+                ->helperText(fn (Get $get) => ($p = Refs::get('procurement', 'product', $get('product_ref'))) && (float) ($p->payload['selling_price'] ?? 0) > 0
                     ? 'Selling price: RM '.number_format((float) $p->payload['selling_price'], 2) : null),
             Toggle::make('active')->label('Can be ordered')->default(true),
         ])->columns(1);
@@ -67,14 +70,13 @@ class ManageSupplierProducts extends ManageRelatedRecords
             TextColumn::make('unit_cost')->label('Cost')->money('MYR', locale: 'ms_MY')->sortable()->alignEnd()
                 ->color(fn (SupplierProduct $r) => SupplierPrices::warning($r->product_ref, $r->unit_cost) ? 'warning' : null)
                 ->tooltip(fn (SupplierProduct $r) => SupplierPrices::warning($r->product_ref, $r->unit_cost)),
-            TextColumn::make('selling_price')->label('Selling price')->state($selling)->money('MYR', locale: 'ms_MY')->alignEnd()->placeholder('—'),
+            TextColumn::make('selling_price')->label('Selling price')->state(fn (SupplierProduct $r) => (float) $selling($r) ?: null)->money('MYR', locale: 'ms_MY')->alignEnd()->placeholder('Not set yet'),
             TextColumn::make('price_changed_at')->label('Cost set')->since()->sortable()->placeholder('—'),
             IconColumn::make('active')->label('Can be ordered')->boolean(),
-        ])->filters([TernaryFilter::make('active')->label('Can be ordered')])
-            ->headerActions([
-                CreateAction::make()->label('Add product')->modalHeading('Add a product to the price list')->visible(fn () => Staff::isManager())
-                    ->using(fn (array $data) => $this->save($data['product_ref'], $data))->successNotification(null),
-            ])
+        ])->headerActions([
+            CreateAction::make()->label('Add product')->modalHeading('Add a product to the price list')->visible(fn () => Staff::isManager())
+                ->using(fn (array $data) => $this->save($data['product_ref'], $data))->successNotification(null),
+        ])
             ->recordActions([
                 EditAction::make()->label('Change')->modalHeading('Change cost')->visible(fn () => Staff::isManager())
                     ->using(fn (SupplierProduct $record, array $data) => $this->save($record->product_ref, $data))->successNotification(null),
@@ -93,5 +95,15 @@ class ManageSupplierProducts extends ManageRelatedRecords
         Notification::make()->title('Price list saved')->body($warning)->{$warning ? 'warning' : 'success'}()->send();
 
         return $price;
+    }
+
+    protected function tabChoices(): array
+    {
+        return self::activeChoices('Can be ordered', 'Cannot be ordered');
+    }
+
+    protected function tabRecords(): Builder
+    {
+        return $this->getOwnerRecord()->products()->getQuery();
     }
 }

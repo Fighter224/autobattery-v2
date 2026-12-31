@@ -22,7 +22,7 @@ foreach (['mysql' => ['`', '`'], 'postgresql' => ['"', '"'], 'sqlserver' => ['['
         $db = new PDO("sqlite:$source/$system.sqlite", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 
         // The tables only: leave out the starting rows, the demo data already has them.
-        $base = preg_split($engine === 'sqlserver' ? '/\nGO\n\s*/' : '/;\n\s*\n/', rtrim(file_get_contents("$root/database/sql/$engine/$system.sql")));
+        $base = preg_split($engine === 'sqlserver' ? '/\nGO\n\s*/' : '/;\n\s*\n/', preg_replace('/\nGO\s*$/', '', rtrim(file_get_contents("$root/database/sql/$engine/$system.sql"))));
         $end = $engine === 'mysql' ? 'SET FOREIGN_KEY_CHECKS = 1' : null;
         $statements = array_values(array_filter(array_map(fn ($s) => rtrim(trim($s), ';'), $base),
             fn ($s) => $s !== '' && $s !== $end && (! str_starts_with($s, 'insert into') || preg_match('/^insert into .migrations/', $s))));
@@ -49,7 +49,7 @@ foreach (['mysql' => ['`', '`'], 'postgresql' => ['"', '"'], 'sqlserver' => ['['
         array_map($add, $tables);
         $tables = $sorted;
         $rowsWritten = 0;
-        foreach ([...$tables, 'users'] as $table) {
+        foreach ([...$tables, ...($system === 'hq' ? ['users'] : [])] as $table) {
             $types = [];
             $autoId = false;
             foreach ($db->query("pragma table_info(\"$table\")") as $c) {

@@ -1,6 +1,5 @@
 @php
     use App\Link\Refs;
-    use App\Support\Systems;
     use App\Systems\Sales\Models\Invoice;
     use App\Systems\Sales\Models\Payment;
 
@@ -8,35 +7,34 @@
     $branch = Refs::get('sales', 'location', $invoice->location_ref);
     $rm = fn ($v) => 'RM '.number_format((float) $v, 2);
     $balance = $invoice->status === 'cancelled' ? 0 : $invoice->balance();
-    [$stamp, $stampColour] = match (true) {
-        $invoice->status === 'cancelled' => ['Cancelled', 'ab-red'],
-        $invoice->status === 'draft' => ['Draft', 'ab-gray'],
-        $balance <= 0 => ['Paid', 'ab-green'],
-        (float) $invoice->paid_total > 0 => ['Part paid', 'ab-amber'],
-        default => ['Unpaid', 'ab-red'],
+    $status = match (true) {
+        $invoice->status === 'cancelled' => 'Cancelled',
+        $invoice->status === 'draft' => 'Draft',
+        $balance <= 0 => 'Paid',
+        (float) $invoice->paid_total > 0 => 'Part paid',
+        default => 'Unpaid',
     };
     $print ??= false;
 @endphp
 @include('documents.style')
-<div class="ab-doc" style="--ab-accent: {{ Systems::colour('sales') }}">
+<div class="ab-doc">
     @unless ($print)
         <a class="ab-print" href="{{ route('documents.print', ['system' => 'sales', 'type' => 'invoice', 'id' => $invoice->id]) }}" target="_blank">Print</a>
     @endunless
-    <div class="ab-stamp {{ $stampColour }}">{{ $stamp }}</div>
 
     <div class="ab-top">
         <div class="ab-brand">
-            <div class="ab-logo">AB</div>
+            <div class="ab-logo">@include('filament.logo')</div>
             <div>
                 <div class="ab-company">AutoBattery</div>
-                <div class="ab-muted">{{ $branch?->name ?? 'Branch' }}@if ($city = $branch?->payload['city'] ?? null), {{ $city }}@endif</div>
-                @if ($branch?->code)<div class="ab-muted ab-small">Branch code {{ $branch->code }}</div>@endif
+                <div>{{ $branch?->name ?? 'Branch' }}@if ($city = $branch?->payload['city'] ?? null), {{ $city }}@endif</div>
+                @if ($branch?->code)<div class=" ab-small">Branch code {{ $branch->code }}</div>@endif
             </div>
         </div>
         <div class="ab-title">
             <h1>Invoice</h1>
             <div class="ab-no">{{ $invoice->invoice_number }}</div>
-            <div class="ab-muted">{{ Invoice::STATUSES[$invoice->status] }}</div>
+            <div>{{ $status }}</div>
         </div>
     </div>
 
@@ -45,7 +43,7 @@
             <div class="ab-label">Bill to</div>
             <div class="ab-strong">{{ $invoice->customer?->name ?? 'Walk-in customer' }}</div>
             @if ($invoice->customer?->phone)<div>{{ $invoice->customer->phone }}</div>@endif
-            @if ($invoice->customer?->email)<div class="ab-muted">{{ $invoice->customer->email }}</div>@endif
+            @if ($invoice->customer?->email)<div>{{ $invoice->customer->email }}</div>@endif
         </div>
         <div>
             <div class="ab-label">Vehicle</div>
@@ -53,7 +51,7 @@
                 <div class="ab-strong">{{ $invoice->vehicle->plate_number }}</div>
                 <div>{{ trim($invoice->vehicle->car_brand.' '.$invoice->vehicle->car_model.' '.($invoice->vehicle->year ?? '')) }}</div>
             @else
-                <div class="ab-muted">Counter sale</div>
+                <div>Counter sale</div>
             @endif
         </div>
         <div>
@@ -71,7 +69,6 @@
             <tr>
                 <th class="ab-c" style="width:36px">#</th>
                 <th>Item</th>
-                <th>Warranty</th>
                 <th class="ab-r">Qty</th>
                 <th class="ab-r">Unit price</th>
                 <th class="ab-r">Discount</th>
@@ -81,15 +78,17 @@
         <tbody>
             @forelse ($invoice->items as $i => $item)
                 <tr>
-                    <td class="ab-c ab-muted">{{ $i + 1 }}</td>
-                    <td><div class="ab-strong">{{ $item->description }}</div><div class="ab-muted ab-small">{{ $item->sku }}</div></td>
-                    <td class="ab-small">
-                        @if ($item->warranty_expires_at)
-                            Until {{ $item->warranty_expires_at->format('d M Y') }}
-                            @if ($item->warranty)<div class="ab-muted">{{ $item->warranty->name }}</div>@endif
-                        @else
-                            <span class="ab-muted">{{ $item->warranty?->name ?? 'No warranty' }}</span>
-                        @endif
+                    <td class="ab-c">{{ $i + 1 }}</td>
+                    <td>
+                        <div class="ab-strong">{{ $item->description }}</div>
+                        @if (strcasecmp($item->sku, $item->description) !== 0)<div class="ab-small">{{ $item->sku }}</div>@endif
+                        <div class="ab-small">
+                            @if ($item->warranty)
+                                Warranty: {{ $item->warranty->name }}@if ($item->warranty_expires_at), valid until {{ $item->warranty_expires_at->format('d M Y') }}@endif<br>{{ $item->warranty->terms }}
+                            @else
+                                No warranty
+                            @endif
+                        </div>
                     </td>
                     <td class="ab-r">{{ $item->quantity }}</td>
                     <td class="ab-r">{{ $rm($item->unit_price) }}</td>
@@ -97,7 +96,7 @@
                     <td class="ab-r ab-strong">{{ $rm($item->net_amount) }}</td>
                 </tr>
             @empty
-                <tr><td colspan="7" class="ab-c ab-muted">No items.</td></tr>
+                <tr><td colspan="6" class="ab-c">No items.</td></tr>
             @endforelse
         </tbody>
     </table>
@@ -116,17 +115,17 @@
             @endif
         </div>
         <table class="ab-totals">
-            <tr><td class="ab-muted">Subtotal</td><td class="ab-r">{{ $rm($invoice->subtotal) }}</td></tr>
+            <tr><td>Subtotal</td><td class="ab-r">{{ $rm($invoice->subtotal) }}</td></tr>
             @if ((float) $invoice->discount_total > 0)
-                <tr><td class="ab-muted">Discount</td><td class="ab-r">- {{ $rm($invoice->discount_total) }}</td></tr>
+                <tr><td>Discount</td><td class="ab-r">- {{ $rm($invoice->discount_total) }}</td></tr>
             @endif
             <tr class="ab-grand"><td>Total</td><td class="ab-r">{{ $rm($invoice->net_total) }}</td></tr>
-            <tr><td class="ab-muted">Paid</td><td class="ab-r">{{ $rm($invoice->paid_total) }}</td></tr>
+            <tr><td>Paid</td><td class="ab-r">{{ $rm($invoice->paid_total) }}</td></tr>
             @if ($invoice->status !== 'cancelled')
                 <tr class="{{ $balance > 0 ? 'ab-due' : 'ab-done' }}"><td>{{ $balance > 0 ? 'Balance due' : 'Fully paid' }}</td><td class="ab-r">{{ $rm($balance) }}</td></tr>
             @endif
         </table>
     </div>
 
-    <div class="ab-foot">Thank you for your business. This is a computer-generated invoice; no signature is required.<br>Please keep this invoice for warranty claims.</div>
+    <div class="ab-foot">Please keep this invoice for warranty claims.</div>
 </div>

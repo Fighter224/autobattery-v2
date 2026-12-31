@@ -24,7 +24,6 @@ use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 
 class TransferResource extends Resource
@@ -50,7 +49,7 @@ class TransferResource extends Resource
             ]),
             Textarea::make('reason')->rows(2)->columnSpanFull(),
             Repeater::make('lines')->relationship()->columnSpanFull()->label('Products')->minItems(1)->defaultItems(1)->columns(3)->schema([
-                Select::make('product_id')->label('Product')->required()->searchable()->distinct()->columnSpan(2)
+                Select::make('product_id')->label('Product')->required()->searchable()->disableOptionsWhenSelectedInSiblingRepeaterItems()->columnSpan(2)
                     ->options(fn () => Product::where('active', true)->orderBy('sku')->get()->mapWithKeys(fn ($p) => [$p->id => "$p->sku · $p->name"])),
                 TextInput::make('requested_qty')->label('Quantity')->integer()->minValue(1)->required(),
             ]),
@@ -92,32 +91,31 @@ class TransferResource extends Resource
                     'requested' => 'gray', 'approved' => 'info', 'dispatched' => 'warning', 'received' => 'success', default => 'danger'
                 }),
             TextColumn::make('requested_at')->label('Requested')->since()->sortable(),
-        ])->filters([SelectFilter::make('status')->options(Transfer::STATUSES)])
-            ->recordActions([
-                ViewAction::make(),
-                Action::make('approve')->label('Approve')->icon('heroicon-o-check')->color('info')->requiresConfirmation()
-                    ->visible(fn (Transfer $r) => $r->status === 'requested' && Staff::isManager())
-                    ->action(fn (Transfer $r) => Act::run(fn () => Transfers::approve($r), 'Transfer approved')),
-                Action::make('dispatch')->label('Send')->icon('heroicon-o-truck')->color('warning')
-                    ->visible(fn (Transfer $r) => $r->status === 'approved')
-                    ->modalDescription('Stock leaves the "From" location now.')
-                    ->schema(fn (Transfer $record) => self::quantityFields($record, fn (TransferLine $l) => $l->requested_qty, 'Requested'))
-                    ->action(fn (Transfer $r, array $data) => Act::run(fn () => Transfers::dispatch($r, $data['quantities'] ?? [], Staff::name()), 'Transfer sent')),
-                Action::make('receive')->label('Receive')->icon('heroicon-o-inbox-arrow-down')->color('success')
-                    ->visible(fn (Transfer $r) => $r->status === 'dispatched')
-                    ->modalDescription('Stock arrives at the "To" location now.')
-                    ->schema(fn (Transfer $record) => [
-                        ...self::quantityFields($record, fn (TransferLine $l) => $l->dispatched_qty, 'Sent'),
-                        Textarea::make('shortage_reason')->label('If less arrived, why?')->maxLength(500),
-                    ])
-                    ->action(fn (Transfer $r, array $data) => Act::run(fn () => Transfers::receive($r, $data['quantities'] ?? [], Staff::name(), $data['shortage_reason'] ?? null), 'Transfer received')),
-                ActionGroup::make([
-                    EditAction::make()->visible(fn (Transfer $r) => $r->status === 'requested'),
-                    Action::make('cancel')->label('Cancel')->icon('heroicon-o-x-circle')->color('danger')->requiresConfirmation()
-                        ->visible(fn (Transfer $r) => in_array($r->status, ['requested', 'approved'], true))
-                        ->action(fn (Transfer $r) => Act::run(fn () => Transfers::cancel($r), 'Transfer cancelled')),
-                ]),
-            ])->defaultSort('requested_at', 'desc');
+        ])->recordActions([
+            ViewAction::make(),
+            Action::make('approve')->label('Approve')->icon('heroicon-o-check')->color('info')->requiresConfirmation()
+                ->visible(fn (Transfer $r) => $r->status === 'requested' && Staff::isManager())
+                ->action(fn (Transfer $r) => Act::run(fn () => Transfers::approve($r), 'Transfer approved')),
+            Action::make('dispatch')->label('Send')->icon('heroicon-o-truck')->color('warning')
+                ->visible(fn (Transfer $r) => $r->status === 'approved')
+                ->modalDescription('Stock leaves the "From" location now.')
+                ->schema(fn (Transfer $record) => self::quantityFields($record, fn (TransferLine $l) => $l->requested_qty, 'Requested'))
+                ->action(fn (Transfer $r, array $data) => Act::run(fn () => Transfers::dispatch($r, $data['quantities'] ?? [], Staff::name()), 'Transfer sent')),
+            Action::make('receive')->label('Receive')->icon('heroicon-o-inbox-arrow-down')->color('success')
+                ->visible(fn (Transfer $r) => $r->status === 'dispatched')
+                ->modalDescription('Stock arrives at the "To" location now.')
+                ->schema(fn (Transfer $record) => [
+                    ...self::quantityFields($record, fn (TransferLine $l) => $l->dispatched_qty, 'Sent'),
+                    Textarea::make('shortage_reason')->label('If less arrived, why?')->maxLength(500),
+                ])
+                ->action(fn (Transfer $r, array $data) => Act::run(fn () => Transfers::receive($r, $data['quantities'] ?? [], Staff::name(), $data['shortage_reason'] ?? null), 'Transfer received')),
+            ActionGroup::make([
+                EditAction::make()->visible(fn (Transfer $r) => $r->status === 'requested'),
+                Action::make('cancel')->label('Cancel')->icon('heroicon-o-x-circle')->color('danger')->requiresConfirmation()
+                    ->visible(fn (Transfer $r) => in_array($r->status, ['requested', 'approved'], true))
+                    ->action(fn (Transfer $r) => Act::run(fn () => Transfers::cancel($r), 'Transfer cancelled')),
+            ]),
+        ])->defaultSort('requested_at', 'desc');
     }
 
     private static function quantityFields(Transfer $transfer, callable $default, string $hint): array

@@ -12,7 +12,7 @@ use InvalidArgumentException;
  * Nothing is saved by the system that asks. Grouping is done here in PHP, so it works on every database.
  *
  *   sales:revenue             net sales of issued and completed invoices issued between two dates
- *   inventory:cost_of_sales   cost of the batteries sold between two dates, less sales cancelled
+ *   inventory:cost_of_sales   cost of the batteries sold between two dates, without sales cancelled later
  *   sales:invoice_totals      count, total, paid and still to pay of the invoices in each status
  *
  * Dates are Y-m-d, both days included. revenue and cost_of_sales return ['total' => ..., 'by_month' => ['Y-m' => ...]].
@@ -46,13 +46,16 @@ final class Figures
         return self::byMonth($rows, fn ($i) => $i->issued_at, fn ($i) => (float) $i->net_total);
     }
 
-    /** Batteries leave at their average cost; a cancelled sale brings them back at the cost written then. */
+    /**
+     * Batteries leave at their average cost. A cancelled sale is left out of the month it was made in, the same as its invoice in
+     * revenue; otherwise that month keeps a cost without a sale, and the month it was cancelled in gets a profit from nothing.
+     */
     private static function costOfSales(Carbon $from, Carbon $until, ?string $branch): array
     {
-        $rows = StockMovement::whereIn('movement_type', ['sale', 'return'])->where('occurred_at', '>=', $from)->where('occurred_at', '<', $until)
-            ->when($branch, fn ($q, $b) => $q->where('location_ref', $b))->get(['occurred_at', 'quantity', 'unit_cost']);
+        $rows = StockMovement::where('movement_type', 'sale')->where('occurred_at', '>=', $from)->where('occurred_at', '<', $until)
+            ->when($branch, fn ($q, $b) => $q->where('location_ref', $b))
+            ->whereNotIn('source_ref', StockMovement::where('movement_type', 'return')->whereNotNull('source_ref')->select('source_ref'))->get(['occurred_at', 'quantity', 'unit_cost']);
 
-        // A sale has negative units, a return positive: -units × cost counts the first and takes off the second.
         return self::byMonth($rows, fn ($m) => $m->occurred_at, fn ($m) => -$m->quantity * (float) $m->unit_cost);
     }
 

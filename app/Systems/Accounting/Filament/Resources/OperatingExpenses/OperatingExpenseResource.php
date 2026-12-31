@@ -80,9 +80,9 @@ class OperatingExpenseResource extends Resource
                 }),
             IconColumn::make('proof_path')->label('Receipt')->boolean()->state(fn (OperatingExpense $r) => filled($r->proof_path))
                 ->trueIcon('heroicon-o-photo')->falseIcon('heroicon-o-minus')->falseColor('gray'),
-            TextColumn::make('rejection_reason')->label('Rejected because')->placeholder('—')->toggleable(isToggledHiddenByDefault: true),
+            TextColumn::make('rejection_reason')->label('Rejected because')->placeholder('—')
+                ->visible(fn ($livewire) => ($livewire->activeTab ?? null) === 'rejected'),
         ])->filters([
-            SelectFilter::make('status')->options(OperatingExpense::STATUSES),
             SelectFilter::make('category')->options(OperatingExpense::CATEGORIES),
             SelectFilter::make('location_ref')->label('Location')->options(fn () => Refs::options('accounting', 'location'))->searchable(),
         ])->recordActions([

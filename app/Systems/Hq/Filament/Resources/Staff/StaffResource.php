@@ -62,9 +62,8 @@ class StaffResource extends Resource
             TextColumn::make('location.name')->label('Works at')->placeholder('—'),
             IconColumn::make('active')->boolean(),
         ])->filters([
-            SelectFilter::make('role')->options(array_map(fn ($r) => strtok($r, ' '), self::ROLES)),
             SelectFilter::make('location_id')->label('Location')->relationship('location', 'name')->searchable(),
-            TernaryFilter::make('active'),
+            TernaryFilter::make('active')->placeholder('All')->trueLabel('Active')->falseLabel('Inactive'),
         ])->recordActions([EditAction::make()])->defaultSort('name');
     }
 

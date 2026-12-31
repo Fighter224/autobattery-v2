@@ -3,10 +3,10 @@
 namespace App\Systems\Procurement\Filament\Resources\Receipts;
 
 use App\Link\Refs;
+use App\Systems\Procurement\Filament\Resources\Defects\DefectResource;
 use App\Systems\Procurement\Models\Receipt;
 use Filament\Resources\Resource;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Filters\Filter;
 use Filament\Tables\Table;
 
 class ReceiptResource extends Resource
@@ -38,11 +38,11 @@ class ReceiptResource extends Resource
             TextColumn::make('supplier_document')->label('Supplier document')->searchable(),
             TextColumn::make('total_cost')->label('Good units')->money('MYR', locale: 'ms_MY')->alignEnd(),
             TextColumn::make('defective_cost')->label('Defective units')->money('MYR', locale: 'ms_MY')->alignEnd()
-                ->color(fn ($state) => (float) $state > 0 ? 'danger' : null),
+                ->color(fn ($state) => (float) $state > 0 ? 'danger' : null)
+                ->url(fn (Receipt $r) => (float) $r->defective_cost > 0 ? DefectResource::getUrl(parameters: ['tab' => 'all', 'search' => $r->receipt_number]) : null),
             TextColumn::make('received_at')->dateTime()->sortable(),
-            TextColumn::make('received_by_name')->label('Received by')->placeholder('—')->toggleable(),
+            TextColumn::make('received_by_name')->label('Received by')->placeholder('—'),
         ])->modifyQueryUsing(fn ($query) => $query->with('purchaseOrder.supplier'))
-            ->filters([Filter::make('defects')->label('With defective units')->query(fn ($query) => $query->where('defective_cost', '>', 0))])
             ->defaultSort('received_at', 'desc');
     }
 

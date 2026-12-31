@@ -2,7 +2,11 @@
 
 namespace Tests;
 
+use App\Link\Refs;
+use App\Link\StaffLogins;
 use App\Link\Sync;
+use App\Models\Logins\HqUser;
+use App\Models\User;
 use App\Support\Systems;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Support\Facades\Artisan;
@@ -23,6 +27,9 @@ abstract class TestCase extends BaseTestCase
                 DB::connection($system)->table($table)->insert($rows);
             }
         }
+        // The starting products have no selling price; tests sell them.
+        DB::connection('inventory')->table('products')->update(['selling_price' => 300]);
+        Refs::forget();
     }
 
     protected function syncAll(): void
@@ -30,5 +37,13 @@ abstract class TestCase extends BaseTestCase
         foreach (Systems::ALL as $system) {
             Sync::run($system);
         }
+    }
+
+    /** Someone with an account at HQ, as $system knows them once signed in. */
+    protected function person(string $system, string $email, array $about = []): User
+    {
+        $user = HqUser::firstOrCreate(['email' => $email], $about + ['name' => ucfirst(strtok($email, '@')), 'password' => 'secret123', 'role' => 'admin']);
+
+        return $system === 'hq' ? $user : Systems::loginModel($system)::fromHq(StaffLogins::about($user));
     }
 }

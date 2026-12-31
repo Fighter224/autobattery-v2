@@ -3,6 +3,7 @@
 namespace App\Systems\Accounting\Actions;
 
 use App\Support\Alerts;
+use App\Support\Locked;
 use App\Support\Proofs;
 use App\Systems\Accounting\Models\OperatingExpense;
 use App\Systems\Accounting\Models\SupplierBill;
@@ -12,25 +13,25 @@ use Illuminate\Validation\ValidationException;
 
 final class Bills
 {
-    /** $proofPath: an optional picture of the transfer slip or cheque, already saved with Proofs::store. */
+    /** A bill is paid in full, never in parts. $proofPath: an optional picture of the transfer slip or cheque, already saved with Proofs::store. */
     public static function pay(SupplierBill $bill, float $amount, string $method, ?string $reference, string $paidAt, ?int $userId, ?string $proofPath = null): SupplierPayment
     {
-        if (! in_array($bill->status, ['unpaid', 'partial'], true)) {
-            throw ValidationException::withMessages(['status' => 'This bill is '.strtolower(SupplierBill::STATUSES[$bill->status]).'.']);
-        }
         $amount = round($amount, 2);
-        if ($amount <= 0 || $amount > $bill->outstanding()) {
-            throw ValidationException::withMessages(['amount' => 'Amount must be more than 0 and at most '.number_format($bill->outstanding(), 2).'.']);
-        }
 
         return DB::connection('accounting')->transaction(function () use ($bill, $amount, $method, $reference, $paidAt, $userId, $proofPath) {
+            Locked::fresh($bill); // someone else may have just paid it
+            if (! in_array($bill->status, ['unpaid', 'partial'], true)) {
+                throw ValidationException::withMessages(['status' => 'This bill is already '.strtolower(SupplierBill::STATUSES[$bill->status]).'.']);
+            }
+            if ($amount <= 0 || $amount !== $bill->outstanding()) {
+                throw ValidationException::withMessages(['amount' => 'Supplier bills are paid in full: RM '.number_format($bill->outstanding(), 2).'.']);
+            }
             $payment = $bill->payments()->create(['amount' => $amount, 'method' => $method, 'reference_no' => $reference, 'paid_at' => $paidAt, 'recorded_by' => $userId,
                 'proof_path' => $proofPath]);
             if ($proofPath !== null) {
                 Proofs::shareWithHq('accounting', $proofPath);
             }
-            $paid = round((float) $bill->paid_amount + $amount, 2);
-            $bill->update(['paid_amount' => $paid, 'status' => $paid >= (float) $bill->amount ? 'paid' : 'partial']);
+            $bill->update(['paid_amount' => round((float) $bill->paid_amount + $amount, 2), 'status' => 'paid']);
 
             return $payment;
         });
@@ -38,10 +39,13 @@ final class Bills
 
     public static function void(SupplierBill $bill): void
     {
-        if ($bill->status !== 'unpaid') {
-            throw ValidationException::withMessages(['status' => 'Only an unpaid bill can be voided.']);
-        }
-        $bill->update(['status' => 'void']);
+        DB::connection('accounting')->transaction(function () use ($bill) {
+            Locked::fresh($bill);
+            if ($bill->status !== 'unpaid') {
+                throw ValidationException::withMessages(['status' => 'Only an unpaid bill can be voided.']);
+            }
+            $bill->update(['status' => 'void']);
+        });
     }
 
     /** A new expense, waiting for a manager. $proofPath: an optional receipt picture, already saved with Proofs::store. */

@@ -11,7 +11,6 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 
 class WarrantyResource extends Resource
@@ -47,7 +46,7 @@ class WarrantyResource extends Resource
             TextColumn::make('max_mileage_km')->label('Mileage limit')->numeric()->suffix(' km')->placeholder('—')->alignEnd(),
             TextColumn::make('items_count')->counts('items')->label('Batteries covered')->alignEnd(),
             IconColumn::make('active')->boolean(),
-        ])->filters([TernaryFilter::make('active')])->recordActions([EditAction::make()])->defaultSort('name');
+        ])->recordActions([EditAction::make()])->defaultSort('name');
     }
 
     public static function getPages(): array

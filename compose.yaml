@@ -80,16 +80,7 @@ services:
     ports: ["8080:8000"]
     volumes: [".:/app"]
     depends_on: [postgres, mysql, sqlserver]
-
-  # Keeps the systems in step every minute: sends waiting events and refreshes shared lists.
-  sync:
-    image: autobattery-v2-app
-    user: "${UID:-1000}:${GID:-1000}"
-    environment: *db
-    command: sh -c "sleep 60 && php artisan schedule:work"
-    volumes: [".:/app"]
-    depends_on: [app]
-    restart: unless-stopped
+    restart: on-failure:10
 
 volumes:
   postgres:

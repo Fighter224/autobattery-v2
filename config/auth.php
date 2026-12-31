@@ -2,7 +2,7 @@
 
 use App\Models\Logins;
 
-// Each system signs in against its own users table, so each has its own guard, provider and password broker.
+// Only HQ has a users table; the others sign in through HQ's API (App\Link\StaffLogins). Each system still has its own guard and session.
 $systems = [
     'hq' => Logins\HqUser::class,
     'procurement' => Logins\ProcurementUser::class,

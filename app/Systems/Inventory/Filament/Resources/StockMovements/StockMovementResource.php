@@ -37,12 +37,11 @@ class StockMovementResource extends Resource
             TextColumn::make('quantity')->alignEnd()->color(fn ($state) => $state < 0 ? 'danger' : 'success')->formatStateUsing(fn ($state) => $state > 0 ? "+$state" : $state),
             TextColumn::make('unit_cost')->label('Unit cost')->money('MYR', locale: 'ms_MY')->alignEnd()->placeholder('—'),
             TextColumn::make('source_system')->label('From system')->formatStateUsing(fn ($state) => ucfirst($state))->placeholder('Inventory'),
-            TextColumn::make('reference_label')->label('Reference')->searchable()->wrap(),
-            TextColumn::make('recorded_by')->label('By')->placeholder('—')->toggleable(isToggledHiddenByDefault: true),
+            TextColumn::make('reference_label')->label('Reference')->searchable()->wrap()
+                ->description(fn (StockMovement $r) => $r->recorded_by ? 'By '.$r->recorded_by : null),
         ])->modifyQueryUsing(fn ($query) => $query->with('product'))
             ->filters([
                 SelectFilter::make('location_ref')->label('Location')->options(fn () => Refs::options('inventory', 'location'))->searchable(),
-                SelectFilter::make('movement_type')->label('Type')->options(StockMovement::TYPES),
                 SelectFilter::make('source_system')->label('From system')->options(['procurement' => 'Procurement', 'sales' => 'Sales']),
             ])->defaultSort('occurred_at', 'desc');
     }

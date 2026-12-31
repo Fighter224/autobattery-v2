@@ -13,14 +13,14 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * A sale at the counter in one go: the invoice is made, issued (Inventory takes the batteries out of the branch's stock),
- * paid and, when fully paid, completed. A customer who pays later leaves it issued with a balance.
+ * paid in full and completed. A customer who pays later pays nothing now: the invoice stays issued until it is paid in full.
  */
 final class CounterSale
 {
     /**
      * @param  array{customer_id?: ?string, walk_in?: bool, vehicle_id?: ?string, location_ref: string, notes?: ?string,
      *     items: list<array{product_ref: string, quantity: int|string, unit_price: float|string, discount?: float|string|null, warranty_id?: ?string}>,
-     *     pay_later?: bool, method?: ?string, amount?: float|string|null, tendered?: float|string|null, reference_no?: ?string, proof_path?: ?string}  $sale
+     *     pay_later?: bool, method?: ?string, tendered?: float|string|null, reference_no?: ?string, proof_path?: ?string}  $sale
      */
     public static function complete(array $sale, ?int $userId): Invoice
     {
@@ -47,13 +47,12 @@ final class CounterSale
                     'unit_price' => (float) $item['unit_price'], 'discount' => (float) ($item['discount'] ?? 0), 'net_amount' => 0,
                 ]);
             }
-            Invoices::issue($invoice);
+            Invoices::issue($invoice, stockChecked: true);
             $invoice->refresh();
 
-            $amount = ($sale['pay_later'] ?? false) ? (float) ($sale['amount'] ?? 0) : (float) $invoice->net_total;
-            if ($amount > 0) {
+            if (! ($sale['pay_later'] ?? false) && $invoice->balance() > 0) {
                 $method = $sale['method'] ?? 'cash';
-                Invoices::pay($invoice, $amount, $method, $sale['reference_no'] ?? null,
+                Invoices::pay($invoice, $invoice->balance(), $method, $sale['reference_no'] ?? null,
                     $method === 'cash' && filled($sale['tendered'] ?? null) ? (float) $sale['tendered'] : null, $userId, $sale['proof_path'] ?? null);
                 $invoice->refresh();
             }
@@ -83,7 +82,8 @@ final class CounterSale
         }
     }
 
-    private static function checkStock(string $locationId, array $items): void
+    /** Refuses a sale of more than the branch has. $items: product_ref and quantity of each line. */
+    public static function checkStock(string $locationId, iterable $items): void
     {
         $stock = self::stockAt($locationId);
         if ($stock === null) {
@@ -97,7 +97,7 @@ final class CounterSale
             $has = $stock[$productId] ?? 0;
             if ($qty > $has) {
                 $name = Refs::get('sales', 'product', $productId)?->name ?? 'a battery';
-                throw ValidationException::withMessages(['items' => "Only $has of $name in stock at this branch."]);
+                throw ValidationException::withMessages(['items' => $has > 0 ? "Only $has of $name in stock at this branch." : "$name is out of stock at this branch."]);
             }
         }
     }

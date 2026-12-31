@@ -8,7 +8,6 @@ use App\Systems\Sales\Models\Payment;
 use Filament\Resources\Resource;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -46,7 +45,6 @@ class PaymentResource extends Resource
             IconColumn::make('proof_path')->label('Picture')->boolean()->state(fn (Payment $r) => filled($r->proof_path))
                 ->trueIcon('heroicon-o-photo')->falseIcon('heroicon-o-minus')->falseColor('gray'),
         ])->modifyQueryUsing(fn ($query) => $query->with('invoice.customer'))
-            ->filters([SelectFilter::make('method')->options(Payment::METHODS)])
             ->recordActions([InvoiceResource::pictureAction()])->defaultSort('paid_at', 'desc');
     }
 

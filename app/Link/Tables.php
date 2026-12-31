@@ -6,12 +6,13 @@ use App\Support\Systems;
 use App\Systems\Accounting\Models\OperatingExpense;
 use App\Systems\Accounting\Models\SupplierBill;
 use App\Systems\Hq\Models\Location;
+use App\Systems\Inventory\Models\Delivery;
+use App\Systems\Inventory\Models\DeliveryLine;
 use App\Systems\Inventory\Models\Product;
 use App\Systems\Inventory\Models\StockBalance;
 use App\Systems\Inventory\Models\StockMovement;
 use App\Systems\Procurement\Models\PurchaseOrder;
 use App\Systems\Procurement\Models\Receipt;
-use App\Systems\Procurement\Models\ReceiptLine;
 use App\Systems\Procurement\Models\Supplier;
 use App\Systems\Sales\Models\Invoice;
 use App\Systems\Sales\Models\InvoiceItem;
@@ -27,8 +28,8 @@ final class Tables
     /** owner => table => title */
     public const ALL = [
         'hq' => ['locations' => 'Locations'],
-        'procurement' => ['purchase_orders' => 'Purchase orders', 'receipts' => 'Goods received', 'receipt_lines' => 'Goods received per product', 'suppliers' => 'Suppliers'],
-        'inventory' => ['stock' => 'Stock at every location', 'products' => 'Products and prices', 'movements' => 'Stock movements'],
+        'procurement' => ['purchase_orders' => 'Purchase orders', 'receipts' => 'Goods received', 'suppliers' => 'Suppliers'],
+        'inventory' => ['stock' => 'Stock at every location', 'products' => 'Products and prices', 'movements' => 'Stock movements', 'delivery_lines' => 'Goods received per product'],
         'sales' => ['invoices' => 'Invoices', 'items_sold' => 'Batteries sold'],
         'accounting' => ['bills' => 'Supplier bills', 'expenses' => 'Running costs'],
     ];
@@ -36,9 +37,9 @@ final class Tables
     /** Which tables each system's screen offers: what its staff need for their work. HQ sees every other system. */
     private const VIEWERS = [
         'procurement' => ['inventory' => ['stock', 'products'], 'sales' => ['items_sold'], 'hq' => ['locations']],
-        'inventory' => ['procurement' => ['purchase_orders', 'receipt_lines'], 'sales' => ['items_sold'], 'hq' => ['locations']],
+        'inventory' => ['procurement' => ['purchase_orders'], 'sales' => ['items_sold'], 'hq' => ['locations']],
         'sales' => ['inventory' => ['stock', 'products'], 'hq' => ['locations']],
-        'accounting' => ['procurement' => ['receipts', 'receipt_lines', 'purchase_orders', 'suppliers'], 'sales' => ['invoices'], 'hq' => ['locations']],
+        'accounting' => ['procurement' => ['receipts', 'purchase_orders', 'suppliers'], 'inventory' => ['delivery_lines'], 'sales' => ['invoices'], 'hq' => ['locations']],
     ];
 
     private const PER_PAGE = 25;
@@ -62,8 +63,17 @@ final class Tables
         return $options;
     }
 
+    /** Asks the owner for one page of a table. Locations are HQ's, so this side finds the ones with a matching name. */
+    public static function ask(string $owner, string $asker, array $data): array
+    {
+        $search = trim((string) ($data['search'] ?? ''));
+        $places = $search === '' || $owner === 'hq' ? [] : Refs::all($asker, 'location')->filter(fn (Ref $l) => stripos($l->name, $search) !== false)->keys()->all();
+
+        return Link::call($owner, 'table', $data + ['places' => $places]);
+    }
+
     /** One page of a table, answered by the system that owns it. */
-    public static function page(string $system, string $table, string $search = '', int $page = 1, array $filters = []): array
+    public static function page(string $system, string $table, string $search = '', int $page = 1, array $filters = [], array $places = []): array
     {
         if (! isset(self::ALL[$system][$table])) {
             throw new InvalidArgumentException("Unknown table $system:$table");
@@ -77,7 +87,7 @@ final class Tables
 
         $search = trim(mb_substr($search, 0, 100));
         if ($search !== '') {
-            $query->where(fn (Builder $q) => self::search($q, $system, $searchIn, "%$search%"));
+            $query->where(fn (Builder $q) => self::search($q, $searchIn, "%$search%", $places));
         }
         $result = $query->paginate(self::PER_PAGE, ['*'], 'page', max(1, $page));
 
@@ -88,12 +98,12 @@ final class Tables
         ];
     }
 
-    /** $in: column names, "relation.column", or "@location_column" to search by the location's name. */
-    private static function search(Builder $query, string $system, array $in, string $like): void
+    /** $in: column names, "relation.column", or "@location_column" for the locations ($places) whose name the asking system found. */
+    private static function search(Builder $query, array $in, string $like, array $places): void
     {
         foreach ($in as $column) {
             if ($column[0] === '@') {
-                $query->orWhereIn(substr($column, 1), Refs::query($system, 'location')->whereLike('name', $like)->select('id'));
+                $query->orWhereIn(substr($column, 1), $places);
             } elseif (str_contains($column, '.')) {
                 $split = strrpos($column, '.');
                 $query->orWhereHas(substr($column, 0, $split), fn ($q) => $q->whereLike(substr($column, $split + 1), $like));
@@ -129,14 +139,6 @@ final class Tables
                     'Delivered to' => fn ($r) => $place($r->purchaseOrder->location_ref), 'Received' => fn ($r) => $day($r->received_at),
                     'Good units (RM)' => fn ($r) => $money($r->total_cost), 'Defective units (RM)' => fn ($r) => $money($r->defective_cost),
                 ]],
-            'procurement.receipt_lines' => [ReceiptLine::query()->with('receipt.purchaseOrder.supplier')
-                ->orderByDesc(Receipt::select('received_at')->whereColumn('receipts.id', 'receipt_lines.receipt_id'))->orderBy('id'),
-                ['receipt.receipt_number', 'receipt.supplier_document', 'receipt.purchaseOrder.po_number', 'defect_reason'], [
-                    'Receipt' => fn ($r) => $r->receipt->receipt_number, 'PO number' => fn ($r) => $r->receipt->purchaseOrder->po_number,
-                    'Supplier' => fn ($r) => $r->receipt->purchaseOrder->supplier->name, 'Received' => fn ($r) => $day($r->receipt->received_at),
-                    'Battery' => fn ($r) => Refs::name($system, 'product', $r->product_ref), 'Good' => fn ($r) => $r->good_qty,
-                    'Defective' => fn ($r) => $r->defective_qty, 'Defect' => fn ($r) => $r->defect_reason, 'Unit cost (RM)' => fn ($r) => $money($r->unit_cost),
-                ]],
             'procurement.suppliers' => [Supplier::query()->orderBy('name'), ['name', 'phone'], [
                 'Supplier' => fn ($r) => $r->name, 'Phone' => fn ($r) => $r->phone, 'Payment terms (days)' => fn ($r) => $r->payment_terms_days,
                 'Delivery time (days)' => fn ($r) => $r->lead_time_days, 'Active' => fn ($r) => $r->active ? 'Yes' : 'No',
@@ -154,6 +156,14 @@ final class Tables
                 ['reference_label', 'product.sku', 'product.name', '@location_ref'], [
                     'Date' => fn ($r) => $day($r->occurred_at), 'SKU' => fn ($r) => $r->product->sku, 'Location' => fn ($r) => $place($r->location_ref),
                     'Type' => fn ($r) => StockMovement::TYPES[$r->movement_type], 'Units' => fn ($r) => $r->quantity, 'Reference' => fn ($r) => $r->reference_label,
+                ]],
+            'inventory.delivery_lines' => [DeliveryLine::query()->with(['delivery', 'product'])
+                ->orderByDesc(Delivery::select('received_at')->whereColumn('deliveries.id', 'delivery_lines.delivery_id'))->orderBy('id'),
+                ['delivery.supplier_document', 'product.sku', 'product.name', 'defect_reason'], [
+                    'Received' => fn ($r) => $day($r->delivery->received_at), 'Receipt' => fn ($r) => Refs::name($system, 'receipt', $r->delivery_id),
+                    'Supplier document' => fn ($r) => $r->delivery->supplier_document, 'SKU' => fn ($r) => $r->product->sku, 'Battery' => fn ($r) => $r->product->name,
+                    'Good' => fn ($r) => $r->good_qty, 'Defective' => fn ($r) => $r->defective_qty, 'Defect' => fn ($r) => $r->defect_reason,
+                    'Replacement' => fn ($r) => $r->defective_qty > 0 ? ($r->will_replace ? 'Supplier will replace' : 'No replacement') : null, 'Unit cost (RM)' => fn ($r) => $money($r->unit_cost),
                 ]],
             'sales.invoices' => [Invoice::query()->where('status', '!=', 'draft')->orderByDesc('issued_at')->orderBy('id'), ['invoice_number', 'status', '@location_ref'], [
                 'Invoice' => fn ($r) => $r->invoice_number, 'Branch' => fn ($r) => $place($r->location_ref), 'Issued' => fn ($r) => $day($r->issued_at),

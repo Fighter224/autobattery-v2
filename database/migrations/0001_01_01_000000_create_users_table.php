@@ -11,6 +11,10 @@ return new class extends Migration
      */
     public function up(): void
     {
+        // Only HQ has users; the other systems sign people in through HQ's API.
+        if (Schema::getConnection()->getName() !== 'hq') {
+            return;
+        }
         Schema::create('users', function (Blueprint $table) {
             $table->id();
             $table->string('name');
@@ -19,7 +23,6 @@ return new class extends Migration
             $table->string('password');
             $table->rememberToken();
             $table->boolean('is_admin')->default(false);
-            // Staff logins are managed at HQ. Other systems keep a copy, matched by staff_uuid.
             $table->uuid('staff_uuid')->nullable()->index(); // not unique: SQL Server allows only one NULL in a unique column
             $table->enum('role', ['admin', 'manager', 'storekeeper', 'cashier', 'accountant'])->default('manager');
             $table->boolean('active')->default(true);

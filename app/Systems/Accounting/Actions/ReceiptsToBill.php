@@ -9,43 +9,22 @@ use Illuminate\Support\Facades\DB;
 use Ramsey\Uuid\Uuid;
 
 /**
- * Event from Procurement: goods were received (R25). Keeps the receipt and makes its bills straight away:
- * - a goods bill for the good units, to pay by the supplier's payment terms;
- * - if some units were defective, a defect bill as a record of them (status "record", never paid).
- * The bills of one receipt have fixed ids made from the receipt id, so the same event twice never makes a second bill.
+ * Event from Procurement: goods were received (R25). Makes its bill straight away: the good units,
+ * to pay by the supplier's payment terms. Defective units are not charged; the bill page asks Procurement for them, and
+ * Procurement follows their replacement. A delivery with only defective units has no bill.
+ * The bill has a fixed id made from the receipt id, so the same event twice never makes a second bill.
  */
 final class ReceiptsToBill
 {
     public static function store(array $p): void
     {
-        DB::connection('accounting')->transaction(function () use ($p) {
-            self::keepReceipt($p);
-            self::goodsBill($p);
-            self::defectBill($p);
-        });
+        DB::connection('accounting')->transaction(fn () => self::goodsBill($p));
     }
 
-    /** The id of the goods or defects bill of a receipt. */
+    /** The id of the bill of a receipt. */
     public static function billId(string $receiptId, string $kind): string
     {
         return Uuid::uuid5(Uuid::NAMESPACE_URL, "autobattery:supplier-bill:$kind:".strtolower($receiptId))->toString();
-    }
-
-    private static function keepReceipt(array $p): void
-    {
-        $db = DB::connection('accounting');
-        // The supplier may be new and not copied yet: keep it, the next supplier sync fills in the rest.
-        if (! $db->table('link_references')->where('id', $p['supplier_id'])->exists()) {
-            $db->table('link_references')->insert([
-                'id' => $p['supplier_id'], 'source' => 'procurement', 'entity_type' => 'supplier', 'code' => null,
-                'name' => $p['supplier_name'], 'active' => true, 'payload' => json_encode(['payment_terms_days' => $p['payment_terms_days']]), 'synced_at' => now(),
-            ]);
-        }
-        $db->table('link_references')->updateOrInsert(['id' => $p['receipt_id']], [
-            'source' => 'procurement', 'entity_type' => 'receipt', 'code' => $p['receipt_number'],
-            'name' => $p['receipt_number'].' · '.$p['supplier_name'].' · RM '.number_format((float) $p['total_cost'], 2),
-            'active' => true, 'payload' => json_encode($p), 'synced_at' => now(),
-        ]);
     }
 
     /** The bill to pay for the good units: numbered with the supplier's document, due by the supplier's payment terms. */
@@ -60,20 +39,6 @@ final class ReceiptsToBill
         return self::make($p, 'goods', (string) $p['supplier_document'], [
             'amount' => $amount, 'status' => 'unpaid', 'bill_date' => $date->toDateString(),
             'due_date' => $date->copy()->addDays((int) ($p['payment_terms_days'] ?? 30))->toDateString(),
-        ]);
-    }
-
-    /** The record of the defective units: never paid, not in what is owed. */
-    public static function defectBill(array $p): ?SupplierBill
-    {
-        $amount = round((float) ($p['defect_total'] ?? 0), 2);
-        if ($amount <= 0) {
-            return null;
-        }
-        $date = Carbon::parse($p['received_at'])->toDateString();
-
-        return self::make($p, 'defects', $p['supplier_document'].'-DEF', [
-            'amount' => $amount, 'status' => 'record', 'bill_date' => $date, 'due_date' => $date,
         ]);
     }
 

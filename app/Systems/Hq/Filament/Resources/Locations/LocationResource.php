@@ -11,7 +11,6 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 
@@ -46,8 +45,7 @@ class LocationResource extends Resource
             TextColumn::make('staff_count')->counts('staff')->label('Staff')->alignEnd(),
             IconColumn::make('active')->boolean(),
         ])->filters([
-            SelectFilter::make('location_type')->label('Type')->options(Location::TYPES),
-            TernaryFilter::make('active'),
+            TernaryFilter::make('active')->placeholder('All')->trueLabel('Active')->falseLabel('Inactive'),
         ])->recordActions([EditAction::make()])->defaultSort('code');
     }
 

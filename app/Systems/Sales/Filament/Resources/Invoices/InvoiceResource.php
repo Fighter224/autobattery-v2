@@ -14,6 +14,7 @@ use App\Systems\Sales\Filament\Resources\Customers\CustomerResource;
 use App\Systems\Sales\Filament\Resources\Vehicles\VehicleResource;
 use App\Systems\Sales\Models\Customer;
 use App\Systems\Sales\Models\Invoice;
+use App\Systems\Sales\Models\InvoiceItem;
 use App\Systems\Sales\Models\Payment;
 use App\Systems\Sales\Models\Vehicle;
 use App\Systems\Sales\Models\Warranty;
@@ -74,13 +75,17 @@ class InvoiceResource extends Resource
                     ->disabled(fn (Get $get) => blank($get('customer_id'))),
                 Select::make('location_ref')->label('Branch')->required()->searchable()
                     ->options(fn () => Refs::options('sales', 'location'))->default(fn () => Staff::locationId())
-                    ->disabled(fn () => Staff::ownBranchOnly())->dehydrated(),
+                    ->disabled(fn () => Staff::ownBranchOnly())->dehydrated()->helperText(fn () => Staff::branchNote()),
             ]),
             Repeater::make('items')->relationship()->columnSpanFull()->label('Items')->minItems(1)->defaultItems(1)->columns(12)
                 ->mutateRelationshipDataBeforeCreateUsing(fn (array $data) => $data + ['net_amount' => 0])
                 ->schema([
                     Select::make('product_ref')->label('Battery')->required()->searchable()->live()->columnSpan(4)
-                        ->options(fn () => Refs::options('sales', 'product'))
+                        // One line for each battery: for more of the same, raise the quantity.
+                        ->disableOptionsWhenSelectedInSiblingRepeaterItems()
+                        // Without a selling price a battery cannot be sold; one already on the draft stays listed.
+                        ->options(fn (?InvoiceItem $record) => array_filter(Refs::options('sales', 'product'), fn ($id) => $id === $record?->product_ref
+                            || Invoices::hasPrice(Refs::get('sales', 'product', $id)), ARRAY_FILTER_USE_KEY))
                         ->afterStateUpdated(function (?string $state, Set $set) {
                             $product = Refs::get('sales', 'product', $state);
                             $set('sku', $product?->code);
@@ -125,7 +130,7 @@ class InvoiceResource extends Resource
             TextColumn::make('invoice_number')->label('Invoice')->searchable()->sortable()->weight('semibold'),
             TextColumn::make('customer.name')->label('Customer')->searchable(),
             TextColumn::make('vehicle.plate_number')->label('Vehicle')->searchable()->placeholder('—'),
-            TextColumn::make('location_ref')->label('Branch')->formatStateUsing(fn ($state) => Refs::name('sales', 'location', $state))->toggleable(),
+            TextColumn::make('location_ref')->label('Branch')->formatStateUsing(fn ($state) => Refs::name('sales', 'location', $state)),
             TextColumn::make('status')->badge()->formatStateUsing(fn ($state) => Invoice::STATUSES[$state])
                 ->color(fn ($state) => match ($state) {
                     'draft' => 'gray', 'issued' => 'info', 'completed' => 'success', default => 'danger'
@@ -138,9 +143,9 @@ class InvoiceResource extends Resource
             TextColumn::make('issued_at')->label('Issued')->dateTime()->sortable()->placeholder('—'),
         ])->modifyQueryUsing(fn ($query) => $query->with(['customer', 'vehicle']))
             ->filters([
-                SelectFilter::make('status')->options(Invoice::STATUSES),
                 SelectFilter::make('customer_id')->label('Customer')->relationship('customer', 'name')->searchable(),
-                SelectFilter::make('location_ref')->label('Branch')->options(fn () => Refs::options('sales', 'location'))->searchable(),
+                SelectFilter::make('location_ref')->label('Branch')->options(fn () => Refs::options('sales', 'location'))->searchable()
+                    ->visible(fn () => ! Staff::ownBranchOnly()),
             ])
             ->recordActions([
                 ViewAction::make(),
@@ -150,20 +155,22 @@ class InvoiceResource extends Resource
                     ->action(fn (Invoice $r) => Act::run(fn () => Invoices::issue($r), 'Invoice issued. Inventory has been told.')),
                 Action::make('pay')->label('Take payment')->icon('heroicon-o-banknotes')->color('success')
                     ->visible(fn (Invoice $r) => $r->status === 'issued' && $r->balance() > 0)
-                    ->fillForm(fn (Invoice $r) => ['amount' => $r->balance(), 'method' => 'cash'])
+                    ->fillForm(['method' => 'cash'])
                     ->schema([
-                        TextInput::make('amount')->numeric()->minValue(0.01)->prefix('RM')->required(),
+                        TextEntry::make('to_pay')->label('To pay (in full)')->size('lg')->weight('bold')->state(fn (Invoice $record) => Numbers::money($record->balance())),
                         Select::make('method')->options(Payment::METHODS)->required()->live()->native(false),
                         TextInput::make('tendered')->label('Cash received')->numeric()->prefix('RM')->visible(fn (Get $get) => $get('method') === 'cash')
                             ->helperText('Optional. Used to work out the change.'),
                         self::referenceField(),
                         self::proofField(),
                     ])
+                    ->after(fn (Invoice $r, $livewire) => $livewire->redirect(self::openUrl($r)))
                     ->action(function (Invoice $r, array $data) {
                         $tendered = filled($data['tendered'] ?? null) ? (float) $data['tendered'] : null;
-                        $change = $tendered !== null ? $tendered - (float) $data['amount'] : 0;
+                        $amount = $r->balance();
+                        $change = $tendered !== null ? $tendered - $amount : 0;
                         Act::run(fn () => Proofs::with('sales', $data['method'] === 'cash' ? null : ($data['proof'] ?? null),
-                            fn (?string $proof) => Invoices::pay($r, (float) $data['amount'], $data['method'], $data['reference_no'] ?? null, $tendered, Staff::id(), $proof)),
+                            fn (?string $proof) => Invoices::pay($r, $amount, $data['method'], $data['reference_no'] ?? null, $tendered, Staff::id(), $proof)),
                             'Payment recorded'.($change > 0 ? '. Change: '.Numbers::money($change) : ''));
                     }),
                 Action::make('complete')->label('Complete')->icon('heroicon-o-check-badge')->color('success')->requiresConfirmation()
@@ -171,6 +178,7 @@ class InvoiceResource extends Resource
                     ->action(fn (Invoice $r) => Act::run(fn () => Invoices::complete($r), 'Invoice completed')),
                 ActionGroup::make([
                     EditAction::make()->visible(fn (Invoice $r) => $r->status === 'draft')->modalWidth('6xl')
+                        ->mutateDataUsing(fn (array $data) => ['location_ref' => Staff::branchFor($data['location_ref'] ?? null)] + $data)
                         ->after(fn (Invoice $record) => Invoices::recalculate($record)),
                     Action::make('cancel')->label('Cancel invoice')->icon('heroicon-o-x-circle')->color('danger')->requiresConfirmation()
                         ->modalDescription('If the invoice was issued, Inventory puts the batteries back into stock.')
@@ -182,12 +190,20 @@ class InvoiceResource extends Resource
             ])->defaultSort('created_at', 'desc');
     }
 
-    /** Optional for e-wallet and bank transfer, where the picture is the proof. Warns when the number was used before. */
-    public static function referenceField(): TextInput
+    /** The invoices list with this invoice open, ready to print. */
+    public static function openUrl(Invoice $invoice): string
     {
+        return self::getUrl(parameters: ['search' => $invoice->invoice_number, 'tab' => 'all', 'tableAction' => 'view', 'tableActionRecord' => $invoice->id]);
+    }
+
+    /** Optional for e-wallet and bank transfer, where the picture is the proof. Warns when the number was used before. */
+    public static function referenceField(?\Closure $paysNow = null): TextInput
+    {
+        $paysNow ??= fn () => true;
+
         return TextInput::make('reference_no')->maxLength(100)->live(onBlur: true)
             ->label(fn (Get $get) => in_array($get('method'), Payment::NEEDS_PICTURE, true) ? 'Reference no. (optional)' : 'Reference (card slip no.)')
-            ->visible(fn (Get $get) => filled($get('method')) && $get('method') !== 'cash')
+            ->visible(fn (Get $get) => filled($get('method')) && $get('method') !== 'cash' && $paysNow($get))
             ->hint(fn (?string $state) => ($used = Invoices::referenceUsed($state)) ? "Already used for invoice $used. Check it is not the same payment." : null)
             ->hintColor('warning')->hintIcon(fn (?string $state) => Invoices::referenceUsed($state) ? 'heroicon-m-exclamation-triangle' : null);
     }

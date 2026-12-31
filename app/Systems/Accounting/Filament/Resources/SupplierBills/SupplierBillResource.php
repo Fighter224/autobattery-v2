@@ -6,6 +6,7 @@ use App\Filament\ProofPicture;
 use App\Filament\SendToSystem;
 use App\Link\Refs;
 use App\Support\Act;
+use App\Support\Numbers;
 use App\Support\Proofs;
 use App\Support\Staff;
 use App\Systems\Accounting\Actions\Bills;
@@ -25,7 +26,6 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 
@@ -64,7 +64,7 @@ class SupplierBillResource extends Resource
     public static function infolist(Schema $schema): Schema
     {
         return $schema->components([
-            // The goods bill and the defect record of the delivery together, as on paper, with a Print button.
+            // The bill as on paper, with the defective units that are not charged, and a Print button.
             ViewEntry::make('document')->hiddenLabel()->columnSpanFull()->view('documents.entry-supplier-bill'),
             RepeatableEntry::make('payments')->label('Payments and pictures')->columns(5)->placeholder('No payments yet.')->schema([
                 TextEntry::make('paid_at')->date(),
@@ -80,11 +80,13 @@ class SupplierBillResource extends Resource
     public static function table(Table $table): Table
     {
         return $table->columns([
-            TextColumn::make('bill_number')->label('Supplier invoice')->searchable()->sortable()->weight('semibold'),
+            TextColumn::make('bill_number')->label('Supplier invoice')->searchable()->sortable()->weight('semibold')
+                ->description(function (SupplierBill $r, $livewire) {
+                    Refs::load('receipt', $livewire->getTableRecords()->pluck('receipt_ref')); // the whole page in one question to Procurement
+
+                    return Refs::get('accounting', 'receipt', $r->receipt_ref)?->code;
+                }),
             TextColumn::make('supplier_ref')->label('Supplier')->formatStateUsing(fn ($state) => Refs::name('accounting', 'supplier', $state)),
-            TextColumn::make('receipt_ref')->label('Goods received')->formatStateUsing(fn ($state) => Refs::get('accounting', 'receipt', $state)?->code)->placeholder('—'),
-            TextColumn::make('kind')->label('For')->badge()->formatStateUsing(fn ($state) => SupplierBill::KINDS[$state] ?? $state)
-                ->color(fn ($state) => $state === 'defects' ? 'warning' : 'gray'),
             TextColumn::make('bill_date')->date()->sortable(),
             TextColumn::make('due_date')->date()->sortable()
                 ->color(fn (SupplierBill $r) => in_array($r->status, ['unpaid', 'partial'], true) && $r->due_date->isPast() ? 'danger' : null),
@@ -92,27 +94,24 @@ class SupplierBillResource extends Resource
             TextColumn::make('paid_amount')->label('Paid')->money('MYR', locale: 'ms_MY')->alignEnd(),
             TextColumn::make('status')->badge()->formatStateUsing(fn ($state) => SupplierBill::STATUSES[$state])
                 ->color(fn ($state) => match ($state) {
-                    'paid' => 'success', 'partial' => 'warning', 'void' => 'gray', 'record' => 'info', default => 'danger'
+                    'paid' => 'success', 'partial' => 'warning', 'void' => 'gray', default => 'danger'
                 }),
         ])->filters([
-            SelectFilter::make('status')->options(SupplierBill::STATUSES),
-            SelectFilter::make('kind')->label('For')->options(SupplierBill::KINDS),
             SelectFilter::make('supplier_ref')->label('Supplier')->options(fn () => Refs::options('accounting', 'supplier', false))->searchable(),
-            Filter::make('overdue')->query(fn ($query) => $query->whereIn('status', ['unpaid', 'partial'])->where('due_date', '<', today())),
         ])->recordActions([
             ViewAction::make(),
             Action::make('pay')->label('Pay')->icon('heroicon-o-banknotes')->color('success')
                 ->visible(fn (SupplierBill $r) => in_array($r->status, ['unpaid', 'partial'], true))
-                ->fillForm(fn (SupplierBill $r) => ['amount' => $r->outstanding(), 'method' => 'transfer', 'paid_at' => today()->toDateString()])
+                ->fillForm(fn (SupplierBill $r) => ['method' => 'transfer', 'paid_at' => today()->toDateString()])
                 ->schema([
-                    TextInput::make('amount')->numeric()->minValue(0.01)->prefix('RM')->required(),
+                    TextEntry::make('to_pay')->label('To pay (in full)')->size('lg')->weight('bold')->state(fn (SupplierBill $record) => Numbers::money($record->outstanding())),
                     Select::make('method')->options(SupplierPayment::METHODS)->required()->native(false),
                     TextInput::make('reference_no')->label('Reference')->maxLength(80),
                     DatePicker::make('paid_at')->label('Paid on')->required()->maxDate(today()),
                     ProofPicture::upload('Picture of the transfer slip or cheque (optional)'),
                 ])
                 ->action(fn (SupplierBill $r, array $data) => Act::run(fn () => Proofs::with('accounting', $data['proof'] ?? null,
-                    fn (?string $proof) => Bills::pay($r, (float) $data['amount'], $data['method'], $data['reference_no'] ?? null, $data['paid_at'], Staff::id(), $proof)), 'Payment recorded')),
+                    fn (?string $proof) => Bills::pay($r, $r->outstanding(), $data['method'], $data['reference_no'] ?? null, $data['paid_at'], Staff::id(), $proof)), 'Payment recorded')),
             ActionGroup::make([
                 EditAction::make()->visible(fn (SupplierBill $r) => $r->status === 'unpaid'),
                 Action::make('void')->label('Void')->icon('heroicon-o-no-symbol')->color('danger')->requiresConfirmation()

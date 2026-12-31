@@ -2,6 +2,8 @@
 
 namespace App\Console\Commands;
 
+use App\Backup\Backup;
+use App\Backup\Shelf;
 use App\Link\Sync;
 use App\Support\Systems;
 use Illuminate\Console\Command;
@@ -19,9 +21,13 @@ class Install extends Command
     /** Starting data per system: table => file in database/starter/<system>/ */
     private const STARTER = ['hq' => ['locations'], 'inventory' => ['products'], 'sales' => ['warranties']];
 
+    /** A table the example business fills: when it has rows, the example is not loaded over them. */
+    private const DEMO_CHECK = ['hq' => 'users', 'procurement' => 'suppliers', 'inventory' => 'products', 'sales' => 'customers', 'accounting' => 'supplier_bills'];
+
     public function handle(): int
     {
-        $systems = Systems::running();
+        // Inventory before Procurement: Procurement's update checks that Inventory has every delivery line.
+        $systems = collect(Systems::running())->sortBy(fn (string $s) => ['hq' => 0, 'inventory' => 1][$s] ?? 2)->values()->all();
         if ($systems === []) {
             $this->error('No systems set. Set AUTOBATTERY_SYSTEMS in .env, for example AUTOBATTERY_SYSTEMS=sales.');
 
@@ -37,6 +43,7 @@ class Install extends Command
             if ($config['driver'] === 'sqlite' && $config['database'] !== ':memory:' && ! file_exists($config['database'])) {
                 touch($config['database']);
             }
+            $this->keepOldVersion($system);
             $this->call($this->option('fresh') ? 'migrate:fresh' : 'migrate', [
                 '--database' => $system, '--force' => true, '--realpath' => true,
                 '--path' => [database_path('migrations'), database_path("migrations/$system")],
@@ -45,10 +52,12 @@ class Install extends Command
                 return self::FAILURE;
             }
             $this->starterData($system);
-            $this->firstLogin($system);
+            if ($system === 'hq') {
+                $this->firstLogins();
+            }
         }
 
-        // Fill each system's copies of the others' lists (works straight away when they run on this computer).
+        // Send anything still waiting.
         foreach ($systems as $system) {
             foreach (Sync::run($system) as $line) {
                 $this->line('  '.Systems::label($system).': '.$line);
@@ -66,7 +75,7 @@ class Install extends Command
     private function loadDemo(string $system): bool
     {
         $db = DB::connection($system);
-        if ($db->table('users')->exists()) {
+        if ($db->table(self::DEMO_CHECK[$system])->exists()) {
             $this->error('  There is already data here, so the example business was not loaded. To replace it (all data is lost): php artisan autobattery:install --fresh --demo');
 
             return false;
@@ -96,27 +105,30 @@ class Install extends Command
         }
     }
 
-    /** The system's own account works without HQ. The <system>.hq accounts belong to HQ, which checks them at every sign-in. */
-    private function firstLogin(string $system): void
+    /** HQ keeps every account: its own admin and one for each of the other systems, so each laptop has a first login. */
+    private function firstLogins(): void
     {
-        // The HQ admin is also staff, so this login is copied to every other system.
-        $logins = [["$system@gmail.com", Systems::label($system).' admin', 'admin', $system === 'hq']];
-        if ($system === 'hq') {
-            foreach (array_diff(Systems::ALL, ['hq']) as $other) {
-                $logins[] = ["$other.hq@gmail.com", Systems::label($other).' (HQ account)', 'manager', true];
-            }
-        }
-        $users = fn () => DB::connection($system)->table('users');
-        foreach ($logins as [$email, $name, $role, $fromHq]) {
+        $users = fn () => DB::connection('hq')->table('users');
+        foreach (Systems::ALL as $system) {
+            $email = "$system@gmail.com";
             if ($users()->where('email', $email)->exists()) {
                 continue;
             }
             $users()->insert([
-                'name' => $name, 'email' => $email, 'password' => Hash::make('autobattery123'),
-                'is_admin' => $role === 'admin', 'role' => $role, 'active' => true, 'staff_uuid' => $fromHq ? (string) Str::uuid() : null,
-                'created_at' => now(), 'updated_at' => now(),
+                'name' => Systems::label($system).' admin', 'email' => $email, 'password' => Hash::make('autobattery123'),
+                'is_admin' => true, 'role' => 'admin', 'active' => true, 'staff_uuid' => (string) Str::uuid(), 'created_at' => now(), 'updated_at' => now(),
             ]);
             $this->line("  login: $email / autobattery123 (change it after the first login)");
+        }
+    }
+
+    /** Before a system's copied tables are removed: a backup on this computer, in case the old version is needed again. */
+    private function keepOldVersion(string $system): void
+    {
+        $schema = DB::connection($system)->getSchemaBuilder();
+        if ($system !== 'hq' && ! $this->option('fresh') && collect(['users', 'incoming_orders', 'receipt_lines'])->contains(fn (string $t) => $schema->hasTable($t) && DB::connection($system)->table($t)->exists())) {
+            Shelf::local()->put($system, Backup::snapshot($system), ['by' => 'Update', 'kind' => 'before update']);
+            $this->line('  saved a backup of the data as it was before this update');
         }
     }
 }

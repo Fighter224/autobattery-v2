@@ -40,7 +40,7 @@ final class Systems
         return self::LABELS[$system];
     }
 
-    /** @return class-string<User> the staff login model kept in that system's own database */
+    /** @return class-string<User> the signed-in person: HQ's users table for HQ, HQ's API for the others */
     public static function loginModel(string $system): string
     {
         return 'App\\Models\\Logins\\'.ucfirst($system).'User';

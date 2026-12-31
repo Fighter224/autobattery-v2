@@ -9,7 +9,10 @@ use App\Backup\Shelf;
 use App\Filament\Pages\BackupRecovery;
 use App\Models\Logins\HqUser;
 use App\Support\Systems;
+use App\Systems\Accounting\Models\OperatingExpense;
+use App\Systems\Hq\Models\Location;
 use App\Systems\Inventory\Models\Product;
+use App\Systems\Procurement\Models\Supplier;
 use App\Systems\Sales\Models\Customer;
 use App\Systems\Sales\Models\Vehicle;
 use Filament\Facades\Filament;
@@ -43,7 +46,7 @@ class BackupTest extends TestCase
     private function openAs(string $system, string $role = 'admin'): void
     {
         Filament::setCurrentPanel(Filament::getPanel($system));
-        $this->actingAs(Systems::loginModel($system)::firstOrCreate(['email' => "$role@$system.my"], ['name' => "The $role", 'password' => 'secret123', 'role' => $role]), $system);
+        $this->actingAs($this->person($system, "$role@$system.my", ['name' => "The $role", 'role' => $role]), $system);
     }
 
     public function test_back_up_then_restore_from_hq_and_undo(): void
@@ -78,7 +81,7 @@ class BackupTest extends TestCase
             $db = DB::connection($system);
             $rows = [];
             foreach (array_column($db->getSchemaBuilder()->getTables(), 'name') as $table) {
-                if (! in_array($table, ['link_cursors', 'migrations'], true) && ! str_starts_with($table, 'sqlite_')) {
+                if (! in_array($table, ['migrations'], true) && ! str_starts_with($table, 'sqlite_')) {
                     // Sync refreshes these dates after a restore.
                     $rows[$table] = $db->table($table)->get()->map(fn ($r) => collect((array) $r)->except(['synced_at', 'updated_at'])->all())->sortBy(fn ($r) => json_encode($r))->values()->all();
                 }
@@ -89,7 +92,8 @@ class BackupTest extends TestCase
         foreach (Systems::ALL as $system) {
             $before = $contents($system);
             $info = Backup::make($system, 'Test');
-            DB::connection($system)->table('users')->update(['name' => 'Spoiled']);
+            ['hq' => Location::class, 'procurement' => Supplier::class, 'inventory' => Product::class, 'sales' => Customer::class, 'accounting' => OperatingExpense::class][$system]::query()
+                ->first()->update([$system === 'accounting' ? 'description' : 'name' => 'Spoiled']);
             Backup::restore($system, $info['id'], false, 'Test');
             $this->assertEquals($before, $contents($system), $system);
         }
@@ -255,10 +259,15 @@ class BackupTest extends TestCase
         $this->assertFalse(Backup::due('sales'));
     }
 
-    public function test_once_a_day_until_the_schedule_reaches_the_system(): void
+    public function test_once_a_day_while_hq_cannot_give_the_schedule(): void
     {
+        config(['autobattery.pretend_offline' => ['hq']]);
         $this->assertNull(Schedule::of('sales'));
+        rescue(fn () => Backup::make('sales', 'Test'), report: false);
+        $this->assertTrue(Backup::due('sales'), 'it never reached HQ');
+        config(['autobattery.pretend_offline' => []]);
         Backup::make('sales', 'Test');
+        config(['autobattery.pretend_offline' => ['hq']]);
         $this->travel(23)->hours();
         $this->assertFalse(Backup::due('sales'));
         $this->travel(2)->hours();
@@ -273,7 +282,7 @@ class BackupTest extends TestCase
         $this->assertSame(['times' => ['09:00'], 'keep_days' => 10, 'own' => false], Schedule::of('inventory'));
         $this->assertSame(['times' => ['09:00'], 'keep_days' => 10, 'own' => false], Schedule::of('hq'));
 
-        // Changed at HQ: the next sync brings it.
+        // Changed at HQ: seen the next time it is asked.
         Schedule::save(['times' => ['07:00', '19:00'], 'keep_days' => 5], [], 'Test');
         $this->syncAll();
         $this->assertSame(['times' => ['07:00', '19:00'], 'keep_days' => 5, 'own' => false], Schedule::of('sales'));

@@ -4,7 +4,6 @@ namespace App\Backup;
 
 use App\Link\Link;
 use App\Link\LinkUnavailable;
-use App\Link\Refs;
 use App\Link\Sync;
 use App\Support\Proofs;
 use App\Support\Systems;
@@ -115,9 +114,7 @@ final class Backup
             File::delete($file);
         }
 
-        // Bring the copied lists and staff logins up to date again. When the others are off, the next sync does it.
-        Refs::forget();
-        Sync::run($system);
+        Sync::run($system); // sends events that were waiting in the backup
 
         // Payment and receipt pictures the restored data points to, but this computer no longer has: HQ keeps copies.
         return Proofs::bringBack($system);
@@ -276,7 +273,7 @@ final class Backup
         switch ($db->getDriverName()) {
             case 'sqlsrv':
                 // SNAPSHOT does not hold up the people working; it needs ALLOW_SNAPSHOT_ISOLATION on the database.
-                $snapshot = (int) $pdo->query("select snapshot_isolation_state from sys.databases where name = db_name()")->fetchColumn() === 1;
+                $snapshot = (int) $pdo->query('select snapshot_isolation_state from sys.databases where name = db_name()')->fetchColumn() === 1;
                 $pdo->exec('SET TRANSACTION ISOLATION LEVEL '.($snapshot ? 'SNAPSHOT' : 'REPEATABLE READ'));
                 $pdo->beginTransaction();
 

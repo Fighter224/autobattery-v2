@@ -14,7 +14,6 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 
 class CustomerResource extends Resource
@@ -54,12 +53,12 @@ class CustomerResource extends Resource
             TextColumn::make('vehicles_count')->counts('vehicles')->label('Vehicles')->alignEnd(),
             TextColumn::make('invoices_count')->counts('invoices')->label('Invoices')->alignEnd(),
             IconColumn::make('active')->boolean(),
-        ])->filters([TernaryFilter::make('active')])
+        ])
             ->recordActions([
                 Action::make('vehicles')->icon('heroicon-o-truck')->color('gray')
-                    ->url(fn (Customer $r) => VehicleResource::getUrl('index', ['tableFilters' => ['customer_id' => ['value' => $r->id]]])),
+                    ->url(fn (Customer $r) => VehicleResource::getUrl('index', ['filters' => ['customer_id' => ['value' => $r->id]]])),
                 Action::make('invoices')->icon('heroicon-o-document-text')->color('gray')
-                    ->url(fn (Customer $r) => InvoiceResource::getUrl('index', ['tableFilters' => ['customer_id' => ['value' => $r->id]]])),
+                    ->url(fn (Customer $r) => InvoiceResource::getUrl('index', ['filters' => ['customer_id' => ['value' => $r->id]]])),
                 EditAction::make(),
             ])->defaultSort('name');
     }

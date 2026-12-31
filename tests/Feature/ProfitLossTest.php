@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Link\Figures;
 use App\Link\Tables;
-use App\Support\Systems;
 use App\Systems\Accounting\Actions\ProfitAndLoss;
 use App\Systems\Accounting\Filament\Pages\ProfitLoss;
 use App\Systems\Accounting\Filament\Pages\SalesInvoices;
@@ -45,12 +44,12 @@ class ProfitLossTest extends TestCase
         $invoice('INV-5', $this->a, 'draft', 777, 0, null);
 
         $product = Product::where('sku', 'AM-NS60')->firstOrFail()->id;
-        $move = fn ($branch, $type, $qty, $cost, $day) => StockMovement::create(['location_ref' => $branch, 'product_id' => $product,
-            'movement_type' => $type, 'quantity' => $qty, 'unit_cost' => $cost, 'source_ref' => uniqid(), 'occurred_at' => $day]);
+        $move = fn ($branch, $type, $qty, $cost, $day, $source = null) => StockMovement::create(['location_ref' => $branch, 'product_id' => $product,
+            'movement_type' => $type, 'quantity' => $qty, 'unit_cost' => $cost, 'source_ref' => $source ?? uniqid(), 'occurred_at' => $day]);
         $move($this->a, 'sale', -2, 150, '2026-12-03 09:00');
         $move($this->b, 'sale', -1, 120, '2026-12-10 12:00');
-        $move($this->a, 'sale', -1, 400, '2026-12-05 09:00');
-        $move($this->a, 'return', 1, 400, '2026-12-06 09:00');
+        $move($this->a, 'sale', -1, 400, '2026-12-05 09:00', 'INV-3');
+        $move($this->a, 'return', 1, 400, '2027-01-06 09:00', 'INV-3');
         $move($this->a, 'sale', -1, 80, '2026-11-20 09:00');
         $move($this->a, 'receipt', 10, 100, '2026-12-01 09:00');
 
@@ -71,7 +70,7 @@ class ProfitLossTest extends TestCase
     private function signIn(): void
     {
         Filament::setCurrentPanel(Filament::getPanel('accounting'));
-        $this->actingAs(Systems::loginModel('accounting')::create(['name' => 'Acc', 'email' => 'acc@test.my', 'password' => 'secret123', 'role' => 'accountant']), 'accounting');
+        $this->actingAs($this->person('accounting', 'acc@test.my', ['name' => 'Acc', 'role' => 'accountant']), 'accounting');
     }
 
     public function test_figures_and_profit_and_loss_add_up(): void
@@ -117,13 +116,47 @@ class ProfitLossTest extends TestCase
     public function test_profit_and_loss_page_filters(): void
     {
         $this->signIn();
-        $this->get('/accounting/profit-loss')->assertOk()->assertSee('Profit &amp; loss', false)->assertSee('RM 80.00')->assertSee('Last six months');
+        $this->get('/accounting/profit-loss')->assertOk()->assertSee('Profit &amp; loss', false)->assertSee('RM 80.00')->assertSee('Month by month');
         $page = Livewire::test(ProfitLoss::class)->assertSee('RM 800.00')->assertSee('Rent')->assertSee('Salary')->assertDontSee('Utilities');
         $page->set('branch', $this->a)->assertSee('RM 500.00')->assertDontSee('Salary');
         $page->set('branch', '')->set('month', '2026-11')->assertSee('RM 200.00')->assertSee('Transport')->assertSee('RM 50.00');
         $page->set('mode', 'dates')->set('from', '2026-12-03')->set('to', '2026-11-20')->assertSee('RM 700.00');
         $page->set('branch', 'not-a-branch')->assertSee('All branches')->assertSee('RM 700.00');
-        Livewire::test(ProfitTrend::class)->assertSee('Last six months');
+        Livewire::test(ProfitTrend::class, ['trend' => ProfitAndLoss::trend()])->assertSee('Sales against costs');
+    }
+
+    public function test_profit_and_loss_compares_with_the_same_days_before(): void
+    {
+        $this->signIn();
+        // Today is 15 December: the running month is compared with 1-15 November, which had nothing.
+        $page = Livewire::test(ProfitLoss::class)->assertViewHas('label', 'December 2026')->assertViewHas('beforeLabel', '1–15 Nov 2026')
+            ->assertViewHas('before', fn ($b) => $b['revenue'] === 0.0)
+            ->assertSee('RM 50.00 more is waiting for approval');
+        $page->call('step', 1)->assertSet('month', '2026-12');
+        $page->call('step', -1)->assertSet('month', '2026-11')->assertViewHas('beforeLabel', 'October 2026')->assertDontSee('waiting for approval');
+        $page->set('mode', 'year')->assertViewHas('beforeLabel', '1 Jan – 15 Dec 2025')->assertViewHas('pl', fn ($pl) => $pl['net_profit'] === 130.0)
+            ->assertViewHas('trend', fn ($t) => count($t['keys']) === 12);
+        $page->call('openMonth', '2026-12')->assertSet('mode', 'month')->assertViewHas('pl', fn ($pl) => $pl['net_profit'] === 80.0);
+        $page->set('mode', 'dates')->set('from', '2026-12-01')->set('to', '2026-12-10')->assertViewHas('beforeLabel', '21–30 Nov 2026');
+        // Sales 800 -> batteries 420 -> rent 200 -> salary 100 -> 80 left: each cost bar starts where the last one ended.
+        $page->call('openMonth', '2026-12')->assertViewHas('rows', fn ($rows) => array_column($rows, 'bar', 'name')['Salary'] === [10.0, 12.5]
+            && array_column($rows, 'bar', 'name')['Net profit'] === [0.0, 10.0]);
+        // A loss.
+        OperatingExpense::create(['category' => 'other', 'location_ref' => $this->a, 'description' => 'x', 'amount' => 1000, 'incurred_at' => '2026-12-04', 'status' => 'approved']);
+        $page->call('tryAgain')->assertSee('Net loss')->assertSee('−RM 920.00');
+    }
+
+    public function test_profit_and_loss_prints_what_was_chosen(): void
+    {
+        $this->get('/print/accounting/profit-loss')->assertForbidden();
+        $this->signIn();
+        $this->get('/accounting/profit-loss')->assertSee('/print/accounting/profit-loss?mode=month', false);
+        $this->get('/print/accounting/profit-loss')->assertOk()->assertSee('December 2026')->assertSee('800.00')->assertSee('Net profit')
+            ->assertSee('1 expense, RM 50.00')->assertSee('Print / Save as PDF');
+        $this->get('/print/accounting/profit-loss?mode=month&month=2026-11&branch='.$this->a)->assertOk()->assertSee('November 2026')->assertSee('200.00')->assertDontSee('All branches');
+        $this->get('/print/accounting/profit-loss?mode[]=x&branch=nope')->assertOk()->assertSee('All branches');
+        config(['autobattery.pretend_offline' => ['sales']]);
+        $this->get('/print/accounting/profit-loss')->assertOk()->assertSee('Sales did not answer');
     }
 
     public function test_figures_are_asked_over_the_network_when_sales_and_inventory_run_elsewhere(): void

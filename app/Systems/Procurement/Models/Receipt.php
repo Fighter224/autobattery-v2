@@ -4,8 +4,9 @@ namespace App\Systems\Procurement\Models;
 
 use App\Support\SystemModel;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Collection;
 
+/** Goods received note (GRN). Its id is Inventory's delivery id. */
 class Receipt extends SystemModel
 {
     protected $connection = 'procurement';
@@ -20,8 +21,9 @@ class Receipt extends SystemModel
         return $this->belongsTo(PurchaseOrder::class);
     }
 
-    public function lines(): HasMany
+    /** What was in the delivery, read from Inventory (same id). Empty when Inventory is off. @return Collection<int, DeliveredLine> */
+    public function delivered(): Collection
     {
-        return $this->hasMany(ReceiptLine::class);
+        return DeliveredLine::of($this);
     }
 }

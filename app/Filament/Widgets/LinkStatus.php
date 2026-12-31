@@ -2,16 +2,17 @@
 
 namespace App\Filament\Widgets;
 
+use App\Link\LinkUnavailable;
 use App\Link\Outbox;
+use App\Link\Refs;
 use App\Link\Sync;
 use App\Support\Systems;
 use Filament\Facades\Filament;
 use Filament\Notifications\Notification;
 use Filament\Widgets\Widget;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
-/** On every system except HQ: what it copies from the others, and what it still has to send. */
+/** On every system except HQ: what it reads from the others and whether they answer, and what it still has to send. */
 class LinkStatus extends Widget
 {
     protected string $view = 'filament.widgets.link-status';
@@ -21,30 +22,27 @@ class LinkStatus extends Widget
     public function syncNow(): void
     {
         $lines = Sync::run($this->system());
-        Notification::make()->title('Sync finished')->body(implode("\n", $lines) ?: 'Nothing to do.')->success()->send();
+        Notification::make()->title('Checked')->body(implode("\n", $lines) ?: 'Nothing was waiting to be sent.')->success()->send();
     }
 
     protected function getViewData(): array
     {
         $system = $this->system();
-        $db = DB::connection($system);
-        $feeds = [];
-        foreach (Sync::SUBSCRIPTIONS[$system] as [$source, $feed, $entity]) {
-            $cursor = $db->table('link_cursors')->where(['source' => $source, 'feed' => $feed])->first();
-            $feeds[] = [
-                'source' => Systems::label($source), 'feed' => $feed,
-                'count' => $entity ? $db->table('link_references')->where(['source' => $source, 'entity_type' => $entity, 'active' => true])->count()
-                    : $db->table('users')->whereNotNull('staff_uuid')->where('active', true)->count(),
-                'last_success' => $cursor?->last_success_at ? Carbon::parse($cursor->last_success_at)->diffForHumans() : null,
-                'error' => $cursor?->last_error,
-            ];
-        }
+        $names = ['location' => 'locations', 'staff' => 'staff', 'product' => 'products', 'supplier' => 'suppliers', 'cost' => 'battery costs', 'order' => 'orders to receive', 'defect' => 'defects'];
+        $lists = array_map(function (string $entity) use ($names) {
+            try {
+                $count = Refs::fetch($entity)->where('active', true)->count();
+            } catch (LinkUnavailable) {
+                $count = null;
+            }
+
+            return ['source' => Systems::label(Refs::owner($entity)), 'list' => $names[$entity], 'count' => $count];
+        }, Refs::USES[$system]);
 
         return [
-            'feeds' => $feeds,
-            'received' => $system === 'accounting' ? $db->table('link_references')->where('entity_type', 'receipt')->count() : null,
+            'lists' => $lists,
             'waiting' => Outbox::waiting($system),
-            'lastError' => $db->table('link_outbox')->where('status', 'failed')->orderByDesc('id')->value('last_error'),
+            'lastError' => DB::connection($system)->table('link_outbox')->where('status', 'failed')->orderByDesc('id')->value('last_error'),
         ];
     }
 

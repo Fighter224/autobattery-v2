@@ -2,6 +2,8 @@
 
 namespace App\Systems\Procurement\Models;
 
+use App\Link\Ref;
+use App\Link\Refs;
 use App\Support\SystemModel;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -23,12 +25,26 @@ class PurchaseOrder extends SystemModel
 
     protected static function booted(): void
     {
+        // Suppliers deliver to the central warehouse only, whatever was sent; branches get their stock by transfer.
+        static::saving(function (PurchaseOrder $po) {
+            if (! $po->exists || $po->getOriginal('status') === 'draft') {
+                $po->location_ref = self::warehouse()?->id
+                    ?? throw ValidationException::withMessages(['location_ref' => Refs::why('location', 'HQ has no active warehouse in its locations.')]);
+            }
+        });
         // Lines are priced from the supplier's price list, so the supplier stays once products are added.
         static::updating(function (PurchaseOrder $po) {
             if ($po->isDirty('supplier_id') && $po->lines()->exists()) {
                 throw ValidationException::withMessages(['supplier_id' => 'The supplier cannot change once products are added. Start a new purchase order.']);
             }
         });
+    }
+
+    /** Where every order is delivered: the central warehouse, from HQ's list of locations. */
+    public static function warehouse(): ?Ref
+    {
+        return Refs::all('procurement', 'location')->where('active', true)->sortBy('code')
+            ->first(fn (Ref $l) => ($l->payload['location_type'] ?? null) === 'warehouse');
     }
 
     public function supplier(): BelongsTo

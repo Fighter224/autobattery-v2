@@ -1,42 +1,32 @@
 @php
     use App\Link\Refs;
-    use App\Support\Systems;
     use App\Systems\Procurement\Models\PurchaseOrder;
 
     /** @var PurchaseOrder $order */
     $place = Refs::get('procurement', 'location', $order->location_ref);
     $supplier = $order->supplier;
     $rm = fn ($v) => 'RM '.number_format((float) $v, 2);
-    [$stamp, $stampColour] = match ($order->status) {
-        'draft' => ['Draft', 'ab-gray'],
-        'ordered' => ['Ordered', 'ab-blue'],
-        'partially_received' => ['Part received', 'ab-amber'],
-        'received' => ['Received', 'ab-green'],
-        'closed' => ['Closed', 'ab-gray'],
-        default => ['Cancelled', 'ab-red'],
-    };
     $defective = $order->receipts->sum(fn ($r) => (float) $r->defective_cost);
     $print ??= false;
 @endphp
 @include('documents.style')
-<div class="ab-doc" style="--ab-accent: {{ Systems::colour('procurement') }}">
+<div class="ab-doc">
     @unless ($print)
         <a class="ab-print" href="{{ route('documents.print', ['system' => 'procurement', 'type' => 'purchase-order', 'id' => $order->id]) }}" target="_blank">Print</a>
     @endunless
-    <div class="ab-stamp {{ $stampColour }}">{{ $stamp }}</div>
 
     <div class="ab-top">
         <div class="ab-brand">
-            <div class="ab-logo">AB</div>
+            <div class="ab-logo">@include('filament.logo')</div>
             <div>
                 <div class="ab-company">AutoBattery</div>
-                <div class="ab-muted">Procurement department</div>
+                <div>Procurement department</div>
             </div>
         </div>
         <div class="ab-title">
             <h1>Purchase order</h1>
             <div class="ab-no">{{ $order->po_number }}</div>
-            <div class="ab-muted">{{ PurchaseOrder::STATUSES[$order->status] }}</div>
+            <div>{{ PurchaseOrder::STATUSES[$order->status] }}</div>
         </div>
     </div>
 
@@ -46,13 +36,13 @@
             <div class="ab-strong">{{ $supplier?->name }}</div>
             @if ($supplier?->contact)<div>{{ $supplier->contact }}</div>@endif
             @if ($supplier?->phone)<div>{{ $supplier->phone }}</div>@endif
-            @if ($supplier?->email)<div class="ab-muted">{{ $supplier->email }}</div>@endif
+            @if ($supplier?->email)<div>{{ $supplier->email }}</div>@endif
         </div>
         <div>
             <div class="ab-label">Deliver to</div>
             <div class="ab-strong">{{ $place?->name ?? '—' }}</div>
             @if ($city = $place?->payload['city'] ?? null)<div>{{ $city }}</div>@endif
-            @if ($place?->code)<div class="ab-muted ab-small">Location code {{ $place->code }}</div>@endif
+            @if ($place?->code)<div class=" ab-small">Location code {{ $place->code }}</div>@endif
         </div>
         <div>
             <div class="ab-label">Order date</div>
@@ -81,15 +71,15 @@
             @forelse ($order->lines as $i => $line)
                 @php($product = Refs::get('procurement', 'product', $line->product_ref))
                 <tr>
-                    <td class="ab-c ab-muted">{{ $i + 1 }}</td>
-                    <td><div class="ab-strong">{{ $product?->name ?? 'Unknown product' }}</div>@if ($product?->code)<div class="ab-muted ab-small">{{ $product->code }}</div>@endif</td>
+                    <td class="ab-c">{{ $i + 1 }}</td>
+                    <td><div class="ab-strong">{{ $product?->name ?? 'Unknown product' }}</div>@if ($product?->code)<div class=" ab-small">{{ $product->code }}</div>@endif</td>
                     <td class="ab-r">{{ $line->ordered_qty }}</td>
-                    <td class="ab-r {{ $line->received_qty >= $line->ordered_qty ? 'ab-pos' : '' }}">{{ $line->received_qty }}</td>
+                    <td class="ab-r ">{{ $line->received_qty }}</td>
                     <td class="ab-r">{{ $rm($line->unit_cost) }}</td>
                     <td class="ab-r ab-strong">{{ $rm($line->ordered_qty * (float) $line->unit_cost) }}</td>
                 </tr>
             @empty
-                <tr><td colspan="6" class="ab-c ab-muted">No products.</td></tr>
+                <tr><td colspan="6" class="ab-c">No products.</td></tr>
             @endforelse
         </tbody>
     </table>
@@ -105,9 +95,9 @@
         </div>
         <table class="ab-totals">
             <tr class="ab-grand"><td>Order total</td><td class="ab-r">{{ $rm($order->total()) }}</td></tr>
-            <tr><td class="ab-muted">Received (good)</td><td class="ab-r">{{ $rm($order->receipts->sum(fn ($r) => (float) $r->total_cost)) }}</td></tr>
+            <tr><td>Received (good)</td><td class="ab-r">{{ $rm($order->receipts->sum(fn ($r) => (float) $r->total_cost)) }}</td></tr>
             @if ($defective > 0)
-                <tr><td class="ab-muted">Defective (returned)</td><td class="ab-r ab-neg">{{ $rm($defective) }}</td></tr>
+                <tr><td>Defective (returned)</td><td class="ab-r">{{ $rm($defective) }}</td></tr>
             @endif
         </table>
     </div>

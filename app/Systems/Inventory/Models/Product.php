@@ -14,6 +14,12 @@ class Product extends SystemModel
         return ['active' => 'boolean', 'selling_price' => 'decimal:2'];
     }
 
+    /** Zero means no price yet: Sales cannot sell it. */
+    public function hasPrice(): bool
+    {
+        return (float) $this->selling_price > 0;
+    }
+
     /** R7 */
     public function balances(): HasMany
     {

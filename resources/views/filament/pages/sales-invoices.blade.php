@@ -35,7 +35,8 @@
     <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
         <x-filament::tabs label="Invoice status">
             @foreach ($tabs as $key => $label)
-                <x-filament::tabs.item :active="$current === $key" wire:click="show('{{ $key }}')">{{ $label }}</x-filament::tabs.item>
+                <x-filament::tabs.item :active="$current === $key" wire:click="show('{{ $key }}')"
+                    :badge="$error ? null : ($key === 'all' ? array_sum(array_column($totals, 'count')) : ($totals[$key]['count'] ?? 0))" :badge-color="$current === $key ? 'primary' : 'gray'">{{ $label }}</x-filament::tabs.item>
             @endforeach
         </x-filament::tabs>
         <x-filament::input.wrapper>

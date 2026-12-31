@@ -2,7 +2,6 @@
 
 namespace App\Filament\Pages;
 
-use App\Link\Link;
 use App\Link\Tables;
 use App\Support\Systems;
 use Filament\Facades\Filament;
@@ -70,7 +69,7 @@ class LiveData extends Page
 
         $data = $error = null;
         try {
-            $data = Link::call($owner, 'table', ['name' => $name, 'search' => $this->search, 'page' => $this->page]);
+            $data = Tables::ask($owner, Filament::getCurrentPanel()->getId(), ['name' => $name, 'search' => $this->search, 'page' => $this->page]);
         } catch (Throwable $e) {
             report($e);
             $error = $e->getMessage();
