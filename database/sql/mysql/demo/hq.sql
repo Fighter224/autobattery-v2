@@ -51,6 +51,68 @@ create table `backup_schedules` (`id` bigint unsigned not null auto_increment pr
 
 alter table `backup_schedules` add unique `backup_schedules_system_unique`(`system`);
 
+drop trigger if exists users_admin_follows_role_insert;
+
+drop trigger if exists users_admin_follows_role_update;
+
+drop trigger if exists users_keep_one_admin_update;
+
+drop trigger if exists users_keep_one_admin_delete;
+
+DELIMITER $$
+create trigger users_admin_follows_role_insert before insert on users for each row
+begin
+    set NEW.is_admin = (NEW.role = 'admin');
+end$$
+DELIMITER ;
+
+DELIMITER $$
+create trigger users_admin_follows_role_update before update on users for each row
+begin
+    set NEW.is_admin = (NEW.role = 'admin');
+end$$
+DELIMITER ;
+
+DELIMITER $$
+create trigger users_keep_one_admin_update before update on users for each row
+begin
+    if @autobattery_quiet is null and (OLD.role = 'admin' and OLD.active = 1 and (NEW.role <> 'admin' or NEW.active = 0)
+                    and not exists (select 1 from users u where u.id <> OLD.id and u.role = 'admin' and u.active = 1)) then
+        signal sqlstate '45000' set message_text = 'AUTOBATTERY: At least one active admin is needed. Make someone else an admin first.';
+    end if;
+end$$
+DELIMITER ;
+
+DELIMITER $$
+create trigger users_keep_one_admin_delete before delete on users for each row
+begin
+    if @autobattery_quiet is null and (OLD.role = 'admin' and OLD.active = 1
+                    and not exists (select 1 from users u where u.id <> OLD.id and u.role = 'admin' and u.active = 1)) then
+        signal sqlstate '45000' set message_text = 'AUTOBATTERY: At least one active admin is needed. Make someone else an admin first.';
+    end if;
+end$$
+DELIMITER ;
+
+drop procedure if exists hq_staff_report;
+
+DELIMITER $$
+create procedure hq_staff_report(in p_type varchar(40) character set utf8mb4 collate utf8mb4_unicode_ci) reads sql data
+begin
+select l.code, l.name, l.city, l.location_type,
+    count(u.id) as staff,
+    sum(case when u.role in ('admin', 'manager') then 1 else 0 end) as managers,
+    sum(case when u.role = 'storekeeper' then 1 else 0 end) as storekeepers,
+    sum(case when u.role = 'cashier' then 1 else 0 end) as cashiers,
+    sum(case when u.role = 'accountant' then 1 else 0 end) as accountants,
+    count(u.id) * 100.0 / nullif((select count(*) from users a where a.active = 1 and a.location_id is not null), 0) as share
+from locations l
+left join users u on u.location_id = l.id and u.active = 1
+where l.active = 1 and (p_type is null or l.location_type = p_type)
+group by l.id, l.code, l.name, l.city, l.location_type
+order by count(u.id) desc, l.code;
+end$$
+DELIMITER ;
+
 insert into `migrations` (`migration`, `batch`) values ('0001_01_01_000000_create_users_table', 1);
 
 insert into `migrations` (`migration`, `batch`) values ('0001_01_01_000001_create_cache_table', 1);
@@ -60,6 +122,10 @@ insert into `migrations` (`migration`, `batch`) values ('0001_01_01_000002_creat
 insert into `migrations` (`migration`, `batch`) values ('2026_12_10_100000_create_hq_tables', 1);
 
 insert into `migrations` (`migration`, `batch`) values ('2026_12_22_150000_create_backup_schedules_table', 1);
+
+insert into `migrations` (`migration`, `batch`) values ('2026_12_31_160000_add_triggers_and_procedure', 1);
+
+set @autobattery_quiet = 1;
 
 insert into `locations` (`id`, `code`, `name`, `location_type`, `city`, `active`, `created_at`, `updated_at`) values
 ('0365c8c5-2d13-4fde-91e5-7061adb5b0a2', 'R003JHN', 'BKC TAMAN MURNI BATU PAHAT', 'branch', 'Batu Pahat', 1, '2026-11-30 19:02:46', '2026-11-30 19:02:46'),
@@ -117,5 +183,7 @@ insert into `users` (`name`, `email`, `email_verified_at`, `password`, `remember
 ('Hafiz Subramaniam', 'hafiz.subramaniam@autobattery.test', NULL, '$2y$12$Bx0i0nfvUTfIKzitsB8liOF04bT9m63soGDGXftPMr5WlvJiUL6E.', NULL, 0, '32a8cee8-249e-4a54-a15c-4944574fc84e', 'cashier', 1, '2026-10-02 08:00:00', '2026-10-02 08:00:00', '1bed24da-7753-4238-9323-b2899a3165c9'),
 ('Mei Ling Aziz', 'mei.ling.aziz@autobattery.test', NULL, '$2y$12$OM0xTrsgTecmieuNovgacOcEsAyjBekGN3nRFCD6.ogbGIQDWYupK', NULL, 0, 'fa538419-f925-44cd-b677-c20b66181bda', 'cashier', 1, '2026-10-02 08:00:00', '2026-10-02 08:00:00', '30ecaf0e-69bb-11ef-8e56-401a58b01058'),
 ('Kumar Kah Wai', 'kumar.kah.wai@autobattery.test', NULL, '$2y$12$8z4RbBHJ/geWjLjl46i5.epTkDHgVm0G9RhEarba5EzotFGUJLP6m', NULL, 0, 'd0f4a224-7e18-48b0-9064-6b6d65d32a16', 'cashier', 1, '2026-10-02 08:00:00', '2026-10-02 08:00:00', '4acf1672-69c1-11ef-8e56-401a58b01058');
+
+set @autobattery_quiet = null;
 
 SET FOREIGN_KEY_CHECKS = 1;

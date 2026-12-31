@@ -114,6 +114,73 @@ drop table if exists "link_references";
 
 drop table "receipt_lines";
 
+drop trigger if exists purchase_order_lines_update_order on purchase_order_lines;
+
+drop trigger if exists receipts_no_change on receipts;
+
+drop trigger if exists receipts_no_delete on receipts;
+
+create or replace function purchase_order_lines_update_order() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return new;
+    end if;
+    update purchase_orders set status = (case when exists (
+                        select 1 from purchase_order_lines l where l.purchase_order_id = NEW.purchase_order_id and l.received_qty < l.ordered_qty
+                    ) then 'partially_received' else 'received' end), updated_at = coalesce(NEW.updated_at, current_timestamp)
+                    where id = NEW.purchase_order_id and status in ('ordered', 'partially_received') and NEW.received_qty <> OLD.received_qty;
+    return new;
+end $$;
+
+create trigger purchase_order_lines_update_order after update on purchase_order_lines for each row execute function purchase_order_lines_update_order();
+
+create or replace function receipts_no_change() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return new;
+    end if;
+    if NEW.receipt_number <> OLD.receipt_number or NEW.purchase_order_id <> OLD.purchase_order_id or NEW.total_cost <> OLD.total_cost then
+        raise exception 'AUTOBATTERY: A goods received note cannot be changed after it is saved.';
+    end if;
+    return new;
+end $$;
+
+create trigger receipts_no_change before update on receipts for each row execute function receipts_no_change();
+
+create or replace function receipts_no_delete() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return old;
+    end if;
+    if true then
+        raise exception 'AUTOBATTERY: A goods received note cannot be deleted.';
+    end if;
+    return old;
+end $$;
+
+create trigger receipts_no_delete before delete on receipts for each row execute function receipts_no_delete();
+
+drop procedure if exists procurement_supplier_report;
+
+create procedure procurement_supplier_report(in p_from date, in p_to date, inout report refcursor) language plpgsql as $$
+begin
+    open report for
+select s.name,
+    count(distinct o.id) as orders,
+    count(r.id) as deliveries,
+    sum(r.total_cost) as bought,
+    sum(r.defective_cost) as defective,
+    (select count(*) from supplier_products sp where sp.supplier_id = s.id and sp.active = true) as batteries,
+    sum(r.total_cost) * 100.0 / nullif((select sum(a.total_cost) from receipts a
+        where a.status = 'posted' and a.received_at >= p_from and a.received_at < p_to), 0) as share
+from suppliers s
+join purchase_orders o on o.supplier_id = s.id
+join receipts r on r.purchase_order_id = o.id
+where r.status = 'posted' and r.received_at >= p_from and r.received_at < p_to
+group by s.id, s.name
+order by sum(r.total_cost) desc, s.name;
+end $$;
+
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000000_create_users_table', 1);
 
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000001_create_cache_table', 1);
@@ -133,6 +200,10 @@ insert into "migrations" ("migration", "batch") values ('2026_12_31_100000_add_w
 insert into "migrations" ("migration", "batch") values ('2026_12_31_120000_drop_copied_tables', 1);
 
 insert into "migrations" ("migration", "batch") values ('2026_12_31_130000_drop_receipt_lines', 1);
+
+insert into "migrations" ("migration", "batch") values ('2026_12_31_160000_add_triggers_and_procedure', 1);
+
+select set_config('autobattery.quiet', 'on', false);
 
 insert into "suppliers" ("id", "name", "contact", "phone", "email", "payment_terms_days", "lead_time_days", "active", "created_at", "updated_at") values
 ('01a2caf7-4032-7315-a3a1-7377e79a7b10', 'Southern Battery Distributors Sdn Bhd', 'Mr Lim Wei Jie', '07-331 2201', 'orders@southern.test', 30, 4, true, '2026-10-02 08:00:00', '2026-10-02 08:00:00'),
@@ -720,3 +791,5 @@ insert into "supplier_products" ("id", "supplier_id", "product_ref", "unit_cost"
 ('01a2caf7-41e6-721e-a7b6-2f910280be79', '01a2caf7-4033-7012-9dd8-9b5d4ea20875', 'f48804fa-9cbf-11ef-81ed-d067e528c8df', 275.4, true, '2026-10-02 08:00:00', '2026-10-02 08:00:00', '2026-10-02 08:00:00'),
 ('01a2caf7-41ea-714e-94cd-1aeaef09ea20', '01a2caf7-4033-7012-9dd8-9b5d4ea20875', 'f491631b-9cbf-11ef-81ed-d067e528c8df', 231.2, true, '2026-10-02 08:00:00', '2026-10-02 08:00:00', '2026-10-02 08:00:00'),
 ('01a2caf7-41ed-7345-ae2f-ab2701c9e493', '01a2caf7-4033-7012-9dd8-9b5d4ea20875', 'f4ab151a-9cbf-11ef-81ed-d067e528c8df', 193.8, true, '2026-10-02 08:00:00', '2026-10-02 08:00:00', '2026-10-02 08:00:00');
+
+select set_config('autobattery.quiet', '', false);

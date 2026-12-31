@@ -163,6 +163,69 @@ GO
 if object_id(N'"link_references"', 'U') is not null drop table "link_references";
 GO
 
+drop trigger if exists payments_update_invoice;
+GO
+
+drop trigger if exists payments_no_change;
+GO
+
+drop trigger if exists payments_no_delete;
+GO
+
+create trigger payments_update_invoice on payments after insert as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    update i set payment_status = case when i.paid_total + p.amount >= i.net_total then 'paid' else 'partial' end,
+                        paid_total = i.paid_total + p.amount, updated_at = coalesce(p.at, current_timestamp)
+                    from invoices i join (select invoice_id, sum(amount) as amount, max(created_at) as at from inserted group by invoice_id) p on p.invoice_id = i.id;
+end;
+GO
+
+create trigger payments_no_change on payments after update as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    if exists (select 1 from inserted i join deleted d on d.id = i.id where i.invoice_id <> d.invoice_id or i.amount <> d.amount or i.method <> d.method)
+        throw 51000, 'AUTOBATTERY: A payment cannot be changed after it is saved.', 1;
+end;
+GO
+
+create trigger payments_no_delete on payments after delete as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    if exists (select 1 from deleted)
+        throw 51000, 'AUTOBATTERY: A payment cannot be deleted.', 1;
+end;
+GO
+
+drop procedure if exists sales_battery_report;
+GO
+
+create procedure sales_battery_report @p_from date, @p_to date, @p_location uniqueidentifier as
+begin
+    set nocount on;
+select t.sku, max(t.description) as name,
+    sum(t.quantity) as units,
+    count(distinct i.id) as invoices,
+    count(distinct c.id) as customers,
+    sum(case when w.id is not null then t.quantity else 0 end) as with_warranty,
+    sum(t.net_amount) as sales,
+    sum(t.net_amount) * 100.0 / nullif((select sum(a.net_amount) from invoice_items a join invoices ai on ai.id = a.invoice_id
+        where ai.status in ('issued', 'completed') and ai.issued_at >= @p_from and ai.issued_at < @p_to
+        and (@p_location is null or ai.location_ref = @p_location)), 0) as share
+from invoice_items t
+join invoices i on i.id = t.invoice_id
+join customers c on c.id = i.customer_id
+left join warranties w on w.id = t.warranty_id
+where i.status in ('issued', 'completed') and i.issued_at >= @p_from and i.issued_at < @p_to
+    and (@p_location is null or i.location_ref = @p_location)
+group by t.sku
+order by units desc, sales desc, t.sku;
+end;
+GO
+
 insert into [migrations] ([migration], [batch]) values (N'0001_01_01_000000_create_users_table', 1);
 GO
 
@@ -182,6 +245,9 @@ insert into [migrations] ([migration], [batch]) values (N'2026_12_22_140000_crea
 GO
 
 insert into [migrations] ([migration], [batch]) values (N'2026_12_31_120000_drop_copied_tables', 1);
+GO
+
+insert into [migrations] ([migration], [batch]) values (N'2026_12_31_160000_add_triggers_and_procedure', 1);
 GO
 
 insert into [warranties] ([active], [battery_brand], [created_at], [duration_months], [id], [max_mileage_km], [name], [terms], [updated_at]) values (1, N'Varta', N'2026-11-30 19:02:56', 6, N'10df3c0a-2435-47ba-a2cb-784cd1f07542', 25000, N'Varta - Diesel', N'6 months or 25,000 km, whichever comes first. Diesel vehicles.', N'2026-11-30 19:02:56'), (1, N'Tuflong', N'2026-11-30 19:02:56', 15, N'2cd60b06-d36b-4483-beaa-28e12a4d5142', 30000, N'Tuflong - Petrol', N'15 months or 30,000 km, whichever comes first. Petrol vehicles.', N'2026-11-30 19:02:56'), (1, N'Amaron', N'2026-11-30 19:02:56', 8, N'368d6b62-791c-449f-8fad-514d55877e42', 25000, N'Durocom - Diesel', N'8 months or 25,000 km, whichever comes first. Diesel vehicles.', N'2026-11-30 19:02:56'), (1, N'Amaron', N'2026-11-30 19:02:56', 12, N'64ad9d51-27e7-485c-b13e-fc0e5e181571', 30000, N'Durocom PRO MAX - Diesel', N'12 months or 30,000 km, whichever comes first. Diesel vehicles.', N'2026-11-30 19:02:56'), (1, N'Amaron', N'2026-11-30 19:02:56', 24, N'7c8390b3-f49a-4b60-a0d4-d4d66422af5e', 35000, N'Durocom PRO MAX - Petrol', N'24 months or 35,000 km, whichever comes first. Petrol vehicles.', N'2026-11-30 19:02:56'), (1, N'Amaron', N'2026-11-30 19:02:56', 12, N'8404935d-1b50-462a-80db-6d5c0ad8b6ed', 25000, N'Durocom LITE - Petrol', N'12 months or 25,000 km, whichever comes first. Petrol vehicles.', N'2026-11-30 19:02:56'), (1, N'Tuflong', N'2026-11-30 19:02:56', 6, N'908107db-5a50-4209-a4f4-28dbb0662af7', 25000, N'Tuflong - Diesel', N'6 months or 25,000 km, whichever comes first. Diesel vehicles.', N'2026-11-30 19:02:56'), (1, N'Amaron', N'2026-11-30 19:02:56', 12, N'91da5d99-cbb6-477c-a848-b11758bdf73c', 25000, N'Amaron - Petrol', N'12 months or 25,000 km, whichever comes first. Petrol vehicles.', N'2026-11-30 19:02:56'), (1, N'Amaron', N'2026-11-30 19:02:56', 6, N'cc413ff4-778a-4228-a541-9a9c29839bc9', 25000, N'Amaron - Diesel', N'6 months or 25,000 km, whichever comes first. Diesel vehicles.', N'2026-11-30 19:02:56'), (1, N'Amaron', N'2026-11-30 19:02:56', 6, N'dcbfe48d-0441-45bb-86d7-a68f32f22451', 25000, N'Durocom LITE - Diesel', N'6 months or 25,000 km, whichever comes first. Diesel vehicles.', N'2026-11-30 19:02:56'), (1, N'Varta', N'2026-11-30 19:02:56', 12, N'f2b7ca63-4a77-4fc4-9f73-d2efcdf69c41', 25000, N'Varta - Petrol', N'12 months or 25,000 km, whichever comes first. Petrol vehicles.', N'2026-11-30 19:02:56'), (1, N'Amaron', N'2026-11-30 19:02:56', 18, N'f2d91520-f3e7-4ce4-aceb-05f5adb236c1', 30000, N'Durocom - Petrol', N'18 months or 30,000 km, whichever comes first. Petrol vehicles.', N'2026-11-30 19:02:56');

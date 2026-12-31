@@ -235,6 +235,78 @@ GO
 if object_id(N'"incoming_orders"', 'U') is not null drop table "incoming_orders";
 GO
 
+drop trigger if exists stock_movements_update_stock;
+GO
+
+drop trigger if exists stock_movements_no_change;
+GO
+
+drop trigger if exists stock_movements_no_delete;
+GO
+
+create trigger stock_movements_update_stock on stock_movements after insert as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    insert into stock_balances (id, location_ref, product_id, on_hand, avg_cost, reorder_level, version, created_at, updated_at)
+                    select newid(), i.location_ref, i.product_id, 0, 0, 0, 1, coalesce(max(i.created_at), current_timestamp), coalesce(max(i.created_at), current_timestamp)
+                    from inserted i where not exists (
+                        select 1 from stock_balances b where b.location_ref = i.location_ref and b.product_id = i.product_id)
+                    group by i.location_ref, i.product_id;
+    update b set avg_cost = case when m.goods > 0 then
+                        round(((case when b.on_hand > 0 then b.on_hand else 0 end) * b.avg_cost + m.cost) * 1.0
+                            / ((case when b.on_hand > 0 then b.on_hand else 0 end) + m.goods), 4) else b.avg_cost end,
+                        on_hand = b.on_hand + m.quantity, version = b.version + 1, updated_at = coalesce(m.at, current_timestamp)
+                    from stock_balances b join (
+                        select location_ref, product_id, sum(quantity) as quantity, max(created_at) as at,
+                            sum(case when quantity > 0 and unit_cost is not null then quantity else 0 end) as goods,
+                            sum(case when quantity > 0 and unit_cost is not null then quantity * unit_cost else 0 end) as cost
+                        from inserted group by location_ref, product_id
+                    ) m on m.location_ref = b.location_ref and m.product_id = b.product_id;
+end;
+GO
+
+create trigger stock_movements_no_change on stock_movements after update as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    if exists (select 1 from inserted i join deleted d on d.id = i.id where i.location_ref <> d.location_ref or i.product_id <> d.product_id or i.movement_type <> d.movement_type or i.quantity <> d.quantity)
+        throw 51000, 'AUTOBATTERY: A stock movement cannot be changed after it is saved.', 1;
+end;
+GO
+
+create trigger stock_movements_no_delete on stock_movements after delete as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    if exists (select 1 from deleted)
+        throw 51000, 'AUTOBATTERY: A stock movement cannot be deleted.', 1;
+end;
+GO
+
+drop procedure if exists inventory_stock_report;
+GO
+
+create procedure inventory_stock_report @p_from date, @p_to date, @p_location uniqueidentifier as
+begin
+    set nocount on;
+select p.sku, p.name, p.brand,
+    sum(b.on_hand) as on_hand,
+    sum(case when b.on_hand > 0 then b.on_hand * b.avg_cost else 0 end) as stock_value,
+    coalesce((select sum(m.quantity) from stock_movements m
+        where m.product_id = p.id and m.movement_type = 'receipt' and m.occurred_at >= @p_from and m.occurred_at < @p_to
+        and (@p_location is null or m.location_ref = @p_location)), 0) as received,
+    coalesce((select sum(0 - m.quantity) from stock_movements m
+        where m.product_id = p.id and m.movement_type in ('sale', 'return') and m.occurred_at >= @p_from and m.occurred_at < @p_to
+        and (@p_location is null or m.location_ref = @p_location)), 0) as sold
+from products p
+join stock_balances b on b.product_id = p.id
+where (@p_location is null or b.location_ref = @p_location)
+group by p.id, p.sku, p.name, p.brand
+order by sold desc, on_hand desc, p.sku;
+end;
+GO
+
 insert into [migrations] ([migration], [batch]) values (N'0001_01_01_000000_create_users_table', 1);
 GO
 
@@ -260,6 +332,12 @@ insert into [migrations] ([migration], [batch]) values (N'2026_12_31_120000_drop
 GO
 
 insert into [migrations] ([migration], [batch]) values (N'2026_12_31_130000_read_orders_from_procurement', 1);
+GO
+
+insert into [migrations] ([migration], [batch]) values (N'2026_12_31_160000_add_triggers_and_procedure', 1);
+GO
+
+exec sp_set_session_context N'autobattery_quiet', 1;
 GO
 
 insert into [products] ([id], [sku], [name], [brand], [series], [size], [description], [selling_price], [active], [created_at], [updated_at]) values
@@ -6813,4 +6891,7 @@ insert into [delivery_lines] ([id], [delivery_id], [purchase_order_line_ref], [p
 (N'01a2caf7-7d5d-72ee-bf59-50283c31bb12', N'01a2caf7-7d52-713d-a0ad-15fda65e8bdd', N'01a2caf7-7a83-73c5-8188-88de7dd8dc88', N'c5056036-9cbf-11ef-81ed-d067e528c8df', 12, 0, NULL, 258.4, N'2026-12-31 10:00:00', N'2026-12-31 10:00:00', 1),
 (N'01a2caf7-7d5f-7320-abf0-a2ba2c62ac44', N'01a2caf7-7d52-713d-a0ad-15fda65e8bdd', N'01a2caf7-7a83-73c5-8188-88de7e22af4d', N'c52d38e8-9cbf-11ef-81ed-d067e528c8df', 12, 0, NULL, 187, N'2026-12-31 10:00:00', N'2026-12-31 10:00:00', 1),
 (N'01a2caf7-7d60-71a0-97b1-93c8d3cf7012', N'01a2caf7-7d52-713d-a0ad-15fda65e8bdd', N'01a2caf7-7a84-727a-9647-90cb12b6b9f2', N'c53fb44b-9cbf-11ef-81ed-d067e528c8df', 6, 0, NULL, 204, N'2026-12-31 10:00:00', N'2026-12-31 10:00:00', 1);
+GO
+
+exec sp_set_session_context N'autobattery_quiet', null;
 GO

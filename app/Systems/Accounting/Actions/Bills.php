@@ -2,6 +2,7 @@
 
 namespace App\Systems\Accounting\Actions;
 
+use App\Database\Triggers;
 use App\Support\Alerts;
 use App\Support\Locked;
 use App\Support\Proofs;
@@ -31,7 +32,8 @@ final class Bills
             if ($proofPath !== null) {
                 Proofs::shareWithHq('accounting', $proofPath);
             }
-            $bill->update(['paid_amount' => round((float) $bill->paid_amount + $amount, 2), 'status' => 'paid']);
+            Locked::fresh($bill); // the trigger supplier_payments_update_bill has added the payment and marked the bill paid
+            Triggers::expect($bill->status === 'paid', 'Accounting');
 
             return $payment;
         });

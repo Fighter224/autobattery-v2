@@ -17,6 +17,9 @@ return [
     // Shared secret every system sends with its link requests. Must be the same on every computer.
     'link_token' => env('LINK_TOKEN'),
 
+    // Encrypts the backup files. Empty: made from LINK_TOKEN. The same on every computer; keep a copy, backups cannot be opened without it.
+    'backup_key' => env('BACKUP_KEY'),
+
     // Seconds to wait for another system before giving up (the data is kept and sent later).
     'link_timeout' => (int) env('LINK_TIMEOUT', 10),
 

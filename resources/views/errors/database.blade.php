@@ -1,0 +1,1 @@
+@include('errors.page', ['code' => 'DB', 'title' => "The database can't be reached", 'text' => "Nothing was saved. Check that the database server of this system is running, then try again.", 'retry' => true])

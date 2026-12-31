@@ -2,6 +2,7 @@
 
 namespace App\Systems\Sales\Actions;
 
+use App\Database\Triggers;
 use App\Link\Outbox;
 use App\Link\Ref;
 use App\Link\Refs;
@@ -95,7 +96,8 @@ final class Invoices
             if ($proofPath !== null) {
                 Proofs::shareWithHq('sales', $proofPath);
             }
-            $invoice->update(['paid_total' => round((float) $invoice->paid_total + $amount, 2), 'payment_status' => 'paid']);
+            Locked::fresh($invoice); // the trigger payments_update_invoice has added the payment and marked the invoice paid
+            Triggers::expect($invoice->payment_status === 'paid', 'Sales');
 
             return $payment;
         });

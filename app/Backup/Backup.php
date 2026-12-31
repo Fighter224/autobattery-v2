@@ -2,6 +2,7 @@
 
 namespace App\Backup;
 
+use App\Database\Triggers;
 use App\Link\Link;
 use App\Link\LinkUnavailable;
 use App\Link\Sync;
@@ -22,6 +23,9 @@ final class Backup
 {
     /** Not part of the business: who is signed in now, caches, and the list of installed migrations. */
     private const SKIP = ['migrations', 'sessions', 'cache', 'cache_locks', 'jobs', 'job_batches', 'failed_jobs', 'password_reset_tokens'];
+
+    /** Updates that change no table: a backup from before them still fits. */
+    private const SAME_TABLES = ['2026_12_31_160000_add_triggers_and_procedure'];
 
     /** Seconds allowed for sending a whole database. */
     private const TIMEOUT = 120;
@@ -99,7 +103,7 @@ final class Backup
      */
     public static function apply(string $system, string $gz, string $by): array
     {
-        $sqlite = @gzdecode($gz);
+        $sqlite = @gzdecode(Seal::open($gz));
         if ($sqlite === false) {
             throw new BackupFailed('This is not a complete AutoBattery backup file. Choose another one.');
         }
@@ -151,7 +155,7 @@ final class Backup
     }
 
     /**
-     * The whole database as one compressed SQLite file, whatever database the system uses, so every backup can be checked,
+     * The whole database as one compressed and encrypted (Seal) SQLite file, whatever database the system uses, so every backup can be checked,
      * downloaded and restored the same way. Safe while people are working.
      */
     public static function snapshot(string $system): string
@@ -164,7 +168,7 @@ final class Backup
             } else {
                 self::copyToFile($db, $file);
             }
-            $gz = gzencode(File::get($file), 6);
+            $gz = Seal::close(gzencode(File::get($file), 6));
         } finally {
             File::delete($file);
         }
@@ -200,7 +204,8 @@ final class Backup
         if (! $healthy) {
             throw new BackupFailed('This backup file is damaged. Choose another one.');
         }
-        if ($theirs !== DB::connection($system)->getPdo()->query($migrations)->fetchAll(PDO::FETCH_COLUMN)) {
+        $ours = DB::connection($system)->getPdo()->query($migrations)->fetchAll(PDO::FETCH_COLUMN);
+        if (array_values(array_diff($theirs, self::SAME_TABLES)) !== array_values(array_diff($ours, self::SAME_TABLES))) {
             throw new BackupFailed('This backup was made by a different version of AutoBattery, or for another system, so its tables do not match. Nothing was changed.');
         }
     }
@@ -209,7 +214,7 @@ final class Backup
     private static function replace(string $system, string $file): void
     {
         if (DB::connection($system)->getDriverName() !== 'sqlite') {
-            self::replaceOnServer(DB::connection($system), $file);
+            self::replaceOnServer(DB::connection($system), $system, $file);
 
             return;
         }
@@ -221,13 +226,15 @@ final class Backup
                 $pdo->exec('PRAGMA defer_foreign_keys = ON'); // links between tables are checked at the end
                 $tables = array_diff($pdo->query("select name from main.sqlite_master where type = 'table' and name not like 'sqlite_%'")
                     ->fetchAll(PDO::FETCH_COLUMN), self::SKIP);
-                foreach ($tables as $table) {
-                    $pdo->exec("DELETE FROM main.\"$table\"");
-                }
-                foreach ($tables as $table) {
-                    $columns = implode(', ', array_map(fn ($c) => '"'.$c['name'].'"', $pdo->query("pragma main.table_info(\"$table\")")->fetchAll(PDO::FETCH_ASSOC)));
-                    $pdo->exec("INSERT INTO main.\"$table\" ($columns) SELECT $columns FROM backup.\"$table\"");
-                }
+                Triggers::quietly(DB::connection($system), $system, function () use ($pdo, $tables) {
+                    foreach ($tables as $table) {
+                        $pdo->exec("DELETE FROM main.\"$table\"");
+                    }
+                    foreach ($tables as $table) {
+                        $columns = implode(', ', array_map(fn ($c) => '"'.$c['name'].'"', $pdo->query("pragma main.table_info(\"$table\")")->fetchAll(PDO::FETCH_ASSOC)));
+                        $pdo->exec("INSERT INTO main.\"$table\" ($columns) SELECT $columns FROM backup.\"$table\"");
+                    }
+                });
                 $pdo->exec('COMMIT');
             } catch (Throwable $e) {
                 $pdo->exec('ROLLBACK');
@@ -297,14 +304,14 @@ final class Backup
      * SQL Server, MySQL or PostgreSQL: replaces every table's rows with the backup's, in one transaction. Tables are
      * emptied children first and filled parents first, so the links between them hold at every step.
      */
-    private static function replaceOnServer(Connection $db, string $file): void
+    private static function replaceOnServer(Connection $db, string $system, string $file): void
     {
         $backup = new PDO("sqlite:$file", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $schema = $db->getSchemaBuilder();
         $grammar = $db->getQueryGrammar();
         $tables = self::parentsFirst($db, self::serverTables($db, keepMigrations: false));
         try {
-            $db->transaction(function () use ($db, $backup, $schema, $grammar, $tables) {
+            $db->transaction(fn () => Triggers::quietly($db, $system, function () use ($db, $backup, $schema, $grammar, $tables) {
                 foreach (array_reverse($tables) as $table) {
                     $db->table($table)->delete();
                 }
@@ -351,7 +358,7 @@ final class Backup
                         $db->statement("select setval(pg_get_serial_sequence(?, ?), coalesce(max({$grammar->wrap($serial)}), 1), max({$grammar->wrap($serial)}) is not null) from {$grammar->wrapTable($table)}", [$table, $serial]);
                     }
                 }
-            });
+            }));
         } finally {
             $backup = null; // closes the file, so Windows lets us delete it
         }

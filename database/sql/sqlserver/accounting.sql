@@ -133,6 +133,66 @@ GO
 if object_id(N'"link_references"', 'U') is not null drop table "link_references";
 GO
 
+drop trigger if exists supplier_payments_update_bill;
+GO
+
+drop trigger if exists supplier_payments_no_change;
+GO
+
+drop trigger if exists supplier_payments_no_delete;
+GO
+
+create trigger supplier_payments_update_bill on supplier_payments after insert as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    update b set status = case when b.paid_amount + p.amount >= b.amount then 'paid' else 'partial' end,
+                        paid_amount = b.paid_amount + p.amount, updated_at = coalesce(p.at, current_timestamp)
+                    from supplier_bills b join (select supplier_bill_id, sum(amount) as amount, max(created_at) as at from inserted group by supplier_bill_id) p on p.supplier_bill_id = b.id;
+end;
+GO
+
+create trigger supplier_payments_no_change on supplier_payments after update as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    if exists (select 1 from inserted i join deleted d on d.id = i.id where i.supplier_bill_id <> d.supplier_bill_id or i.amount <> d.amount or i.method <> d.method)
+        throw 51000, 'AUTOBATTERY: A supplier payment cannot be changed after it is saved.', 1;
+end;
+GO
+
+create trigger supplier_payments_no_delete on supplier_payments after delete as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    if exists (select 1 from deleted)
+        throw 51000, 'AUTOBATTERY: A supplier payment cannot be deleted.', 1;
+end;
+GO
+
+drop procedure if exists accounting_supplier_report;
+GO
+
+create procedure accounting_supplier_report @p_from date, @p_to date, @p_today date as
+begin
+    set nocount on;
+select b.supplier_ref,
+    count(b.id) as bills,
+    sum(b.amount) as billed,
+    sum(coalesce(p.paid, 0)) as paid,
+    sum(b.amount - coalesce(p.paid, 0)) as owed,
+    sum(case when b.due_date < @p_today then b.amount - coalesce(p.paid, 0) else 0 end) as overdue,
+    max(p.last_paid) as last_paid
+from supplier_bills b
+left join (
+    select supplier_bill_id, sum(amount) as paid, max(paid_at) as last_paid from supplier_payments group by supplier_bill_id
+) p on p.supplier_bill_id = b.id
+where b.kind = 'goods' and b.status in ('unpaid', 'partial', 'paid') and b.bill_date >= @p_from and b.bill_date < @p_to
+group by b.supplier_ref
+order by owed desc, billed desc;
+end;
+GO
+
 insert into [migrations] ([migration], [batch]) values (N'0001_01_01_000000_create_users_table', 1);
 GO
 
@@ -155,4 +215,7 @@ insert into [migrations] ([migration], [batch]) values (N'2026_12_22_140000_crea
 GO
 
 insert into [migrations] ([migration], [batch]) values (N'2026_12_31_120000_drop_copied_tables', 1);
+GO
+
+insert into [migrations] ([migration], [batch]) values (N'2026_12_31_160000_add_triggers_and_procedure', 1);
 GO

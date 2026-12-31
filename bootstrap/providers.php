@@ -1,10 +1,17 @@
 <?php
 
+use App\Providers\AppServiceProvider;
+use App\Providers\Filament\AccountingPanelProvider;
+use App\Providers\Filament\HqPanelProvider;
+use App\Providers\Filament\InventoryPanelProvider;
+use App\Providers\Filament\ProcurementPanelProvider;
+use App\Providers\Filament\SalesPanelProvider;
+
 return [
-    App\Providers\AppServiceProvider::class,
-    App\Providers\Filament\HqPanelProvider::class,
-    App\Providers\Filament\ProcurementPanelProvider::class,
-    App\Providers\Filament\InventoryPanelProvider::class,
-    App\Providers\Filament\SalesPanelProvider::class,
-    App\Providers\Filament\AccountingPanelProvider::class,
+    AppServiceProvider::class,
+    HqPanelProvider::class,
+    ProcurementPanelProvider::class,
+    InventoryPanelProvider::class,
+    SalesPanelProvider::class,
+    AccountingPanelProvider::class,
 ];

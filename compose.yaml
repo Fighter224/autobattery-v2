@@ -10,33 +10,42 @@ x-db: &db
   HQ_DB_HOST: postgres
   HQ_DB_PORT: 5432
   HQ_DB_DATABASE: autobattery_hq
-  HQ_DB_USERNAME: autobattery
-  HQ_DB_PASSWORD: ${POSTGRES_PASSWORD:-autobattery-demo}
+  HQ_DB_USERNAME: autobattery_hq
+  HQ_DB_PASSWORD: ${APP_DB_PASSWORD:-AutoBattery#App2026}
   ACCOUNTING_DB_DRIVER: pgsql
   ACCOUNTING_DB_HOST: postgres
   ACCOUNTING_DB_PORT: 5432
   ACCOUNTING_DB_DATABASE: autobattery_accounting
-  ACCOUNTING_DB_USERNAME: autobattery
-  ACCOUNTING_DB_PASSWORD: ${POSTGRES_PASSWORD:-autobattery-demo}
+  ACCOUNTING_DB_USERNAME: autobattery_accounting
+  ACCOUNTING_DB_PASSWORD: ${APP_DB_PASSWORD:-AutoBattery#App2026}
   INVENTORY_DB_DRIVER: mysql
   INVENTORY_DB_HOST: mysql
   INVENTORY_DB_PORT: 3306
   INVENTORY_DB_DATABASE: autobattery_inventory
-  INVENTORY_DB_USERNAME: root
-  INVENTORY_DB_PASSWORD: ${MYSQL_PASSWORD:-autobattery-demo}
+  INVENTORY_DB_USERNAME: autobattery_inventory
+  INVENTORY_DB_PASSWORD: ${APP_DB_PASSWORD:-AutoBattery#App2026}
   SALES_DB_DRIVER: mysql
   SALES_DB_HOST: mysql
   SALES_DB_PORT: 3306
   SALES_DB_DATABASE: autobattery_sales
-  SALES_DB_USERNAME: root
-  SALES_DB_PASSWORD: ${MYSQL_PASSWORD:-autobattery-demo}
+  SALES_DB_USERNAME: autobattery_sales
+  SALES_DB_PASSWORD: ${APP_DB_PASSWORD:-AutoBattery#App2026}
   PROCUREMENT_DB_DRIVER: sqlsrv
   PROCUREMENT_DB_HOST: sqlserver
   PROCUREMENT_DB_PORT: 1433
   PROCUREMENT_DB_DATABASE: autobattery_procurement
-  PROCUREMENT_DB_USERNAME: sa
-  PROCUREMENT_DB_PASSWORD: ${SQLSERVER_PASSWORD:-AutoBattery#Demo2026}
+  PROCUREMENT_DB_USERNAME: autobattery_procurement
+  PROCUREMENT_DB_PASSWORD: ${APP_DB_PASSWORD:-AutoBattery#App2026}
   PROCUREMENT_DB_TRUST_SERVER_CERTIFICATE: "true"
+  # The servers' own admins: only docker/prepare-databases.php uses them, to make the databases and the users above.
+  # Each of those users can only open its own system's database.
+  PGSQL_ADMIN: autobattery
+  PGSQL_ADMIN_PASSWORD: ${POSTGRES_PASSWORD:-autobattery-demo}
+  MYSQL_ADMIN: root
+  MYSQL_ADMIN_PASSWORD: ${MYSQL_PASSWORD:-autobattery-demo}
+  SQLSRV_ADMIN: sa
+  SQLSRV_ADMIN_PASSWORD: ${SQLSERVER_PASSWORD:-AutoBattery#Demo2026}
+  APP_DEBUG: "false"
   AUTOBATTERY_SYSTEMS: hq,procurement,inventory,sales,accounting
   DB_CONNECTION: hq
   APP_URL: http://localhost:8080
@@ -56,6 +65,8 @@ services:
 
   mysql:
     image: mysql:8.4
+    # Lets the systems' own users, who are not server admins, make their triggers.
+    command: --log-bin-trust-function-creators=1
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD:-autobattery-demo}
     ports: ["3307:3306"]

@@ -60,6 +60,83 @@ create table "backup_schedules" ("id" bigserial not null primary key, "system" v
 
 alter table "backup_schedules" add constraint "backup_schedules_system_unique" unique ("system");
 
+drop trigger if exists users_admin_follows_role_insert on users;
+
+drop trigger if exists users_admin_follows_role_update on users;
+
+drop trigger if exists users_keep_one_admin_update on users;
+
+drop trigger if exists users_keep_one_admin_delete on users;
+
+create or replace function users_admin_follows_role_insert() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return new;
+    end if;
+    update users set is_admin = (case when role = 'admin' then true else false end) where id = NEW.id;
+    return new;
+end $$;
+
+create trigger users_admin_follows_role_insert after insert on users for each row execute function users_admin_follows_role_insert();
+
+create or replace function users_admin_follows_role_update() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return new;
+    end if;
+    update users set is_admin = (case when role = 'admin' then true else false end) where id = NEW.id;
+    return new;
+end $$;
+
+create trigger users_admin_follows_role_update after update on users for each row execute function users_admin_follows_role_update();
+
+create or replace function users_keep_one_admin_update() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return new;
+    end if;
+    if OLD.role = 'admin' and OLD.active = true and (NEW.role <> 'admin' or NEW.active = false)
+                    and not exists (select 1 from users u where u.id <> OLD.id and u.role = 'admin' and u.active = true) then
+        raise exception 'AUTOBATTERY: At least one active admin is needed. Make someone else an admin first.';
+    end if;
+    return new;
+end $$;
+
+create trigger users_keep_one_admin_update before update on users for each row execute function users_keep_one_admin_update();
+
+create or replace function users_keep_one_admin_delete() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return old;
+    end if;
+    if OLD.role = 'admin' and OLD.active = true
+                    and not exists (select 1 from users u where u.id <> OLD.id and u.role = 'admin' and u.active = true) then
+        raise exception 'AUTOBATTERY: At least one active admin is needed. Make someone else an admin first.';
+    end if;
+    return old;
+end $$;
+
+create trigger users_keep_one_admin_delete before delete on users for each row execute function users_keep_one_admin_delete();
+
+drop procedure if exists hq_staff_report;
+
+create procedure hq_staff_report(in p_type varchar(40), inout report refcursor) language plpgsql as $$
+begin
+    open report for
+select l.code, l.name, l.city, l.location_type,
+    count(u.id) as staff,
+    sum(case when u.role in ('admin', 'manager') then 1 else 0 end) as managers,
+    sum(case when u.role = 'storekeeper' then 1 else 0 end) as storekeepers,
+    sum(case when u.role = 'cashier' then 1 else 0 end) as cashiers,
+    sum(case when u.role = 'accountant' then 1 else 0 end) as accountants,
+    count(u.id) * 100.0 / nullif((select count(*) from users a where a.active = true and a.location_id is not null), 0) as share
+from locations l
+left join users u on u.location_id = l.id and u.active = true
+where l.active = true and (p_type is null or l.location_type = p_type)
+group by l.id, l.code, l.name, l.city, l.location_type
+order by count(u.id) desc, l.code;
+end $$;
+
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000000_create_users_table', 1);
 
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000001_create_cache_table', 1);
@@ -69,6 +146,10 @@ insert into "migrations" ("migration", "batch") values ('0001_01_01_000002_creat
 insert into "migrations" ("migration", "batch") values ('2026_12_10_100000_create_hq_tables', 1);
 
 insert into "migrations" ("migration", "batch") values ('2026_12_22_150000_create_backup_schedules_table', 1);
+
+insert into "migrations" ("migration", "batch") values ('2026_12_31_160000_add_triggers_and_procedure', 1);
+
+select set_config('autobattery.quiet', 'on', false);
 
 insert into "locations" ("id", "code", "name", "location_type", "city", "active", "created_at", "updated_at") values
 ('0365c8c5-2d13-4fde-91e5-7061adb5b0a2', 'R003JHN', 'BKC TAMAN MURNI BATU PAHAT', 'branch', 'Batu Pahat', true, '2026-11-30 19:02:46', '2026-11-30 19:02:46'),
@@ -126,3 +207,5 @@ insert into "users" ("name", "email", "email_verified_at", "password", "remember
 ('Hafiz Subramaniam', 'hafiz.subramaniam@autobattery.test', NULL, '$2y$12$Bx0i0nfvUTfIKzitsB8liOF04bT9m63soGDGXftPMr5WlvJiUL6E.', NULL, false, '32a8cee8-249e-4a54-a15c-4944574fc84e', 'cashier', true, '2026-10-02 08:00:00', '2026-10-02 08:00:00', '1bed24da-7753-4238-9323-b2899a3165c9'),
 ('Mei Ling Aziz', 'mei.ling.aziz@autobattery.test', NULL, '$2y$12$OM0xTrsgTecmieuNovgacOcEsAyjBekGN3nRFCD6.ogbGIQDWYupK', NULL, false, 'fa538419-f925-44cd-b677-c20b66181bda', 'cashier', true, '2026-10-02 08:00:00', '2026-10-02 08:00:00', '30ecaf0e-69bb-11ef-8e56-401a58b01058'),
 ('Kumar Kah Wai', 'kumar.kah.wai@autobattery.test', NULL, '$2y$12$8z4RbBHJ/geWjLjl46i5.epTkDHgVm0G9RhEarba5EzotFGUJLP6m', NULL, false, 'd0f4a224-7e18-48b0-9064-6b6d65d32a16', 'cashier', true, '2026-10-02 08:00:00', '2026-10-02 08:00:00', '4acf1672-69c1-11ef-8e56-401a58b01058');
+
+select set_config('autobattery.quiet', '', false);

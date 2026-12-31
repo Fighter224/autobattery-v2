@@ -5,6 +5,10 @@ use Illuminate\Support\Facades\Schedule;
 // withoutOverlapping(minutes): a computer switched off in the middle of a task leaves its lock behind. The lock must run out
 // soon, or the task is skipped for a whole day (Laravel's default).
 
+// The locks are kept in the database: a lock file can stay locked by the disk after a container or laptop was stopped in the middle,
+// also after its time has run out, and then nothing here runs any more.
+Schedule::useCache('database');
+
 // Keep the systems in step: send waiting events every minute.
 Schedule::command('autobattery:sync')->everyMinute()->withoutOverlapping(5);
 

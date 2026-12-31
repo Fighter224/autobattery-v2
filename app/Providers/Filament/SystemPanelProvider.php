@@ -6,6 +6,7 @@ use App\Filament\Auth\Login;
 use App\Filament\Pages\BackupRecovery;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Pages\LiveData;
+use App\Filament\Pages\Report;
 use App\Support\Systems;
 use Filament\Auth\Pages\EditProfile;
 use Filament\Enums\DatabaseNotificationsPosition;
@@ -76,7 +77,7 @@ abstract class SystemPanelProvider extends PanelProvider
             ->renderHook(PanelsRenderHook::HEAD_END, fn () => new HtmlString(view('filament.theme', ['colour' => Systems::colour($this->system)])->render()))
             ->discoverResources(in: app_path("Systems/$ns/Filament/Resources"), for: "App\\Systems\\$ns\\Filament\\Resources")
             ->discoverPages(in: app_path("Systems/$ns/Filament/Pages"), for: "App\\Systems\\$ns\\Filament\\Pages")
-            ->pages([Dashboard::class, LiveData::class, BackupRecovery::class])
+            ->pages([Dashboard::class, LiveData::class, Report::class, BackupRecovery::class])
             ->renderHook(PanelsRenderHook::USER_MENU_BEFORE, fn () => view('filament.system-switcher', ['current' => $this->system]))
             ->middleware([
                 EncryptCookies::class, AddQueuedCookiesToResponse::class, StartSession::class, AuthenticateSession::class,

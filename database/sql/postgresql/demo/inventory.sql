@@ -154,6 +154,78 @@ drop table if exists "incoming_order_lines";
 
 drop table if exists "incoming_orders";
 
+drop trigger if exists stock_movements_update_stock on stock_movements;
+
+drop trigger if exists stock_movements_no_change on stock_movements;
+
+drop trigger if exists stock_movements_no_delete on stock_movements;
+
+create or replace function stock_movements_update_stock() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return new;
+    end if;
+    insert into stock_balances (id, location_ref, product_id, on_hand, avg_cost, reorder_level, version, created_at, updated_at)
+                    select gen_random_uuid(), NEW.location_ref, p.id, 0, 0, 0, 1, coalesce(NEW.created_at, current_timestamp), coalesce(NEW.created_at, current_timestamp)
+                    from products p where p.id = NEW.product_id and not exists (
+                        select 1 from stock_balances b where b.location_ref = NEW.location_ref and b.product_id = NEW.product_id);
+    update stock_balances set avg_cost = (case when NEW.quantity > 0 and NEW.unit_cost is not null then
+                        round(((case when on_hand > 0 then on_hand else 0 end) * avg_cost + NEW.quantity * NEW.unit_cost) * 1.0
+                            / ((case when on_hand > 0 then on_hand else 0 end) + NEW.quantity), 4) else avg_cost end),
+                        on_hand = on_hand + NEW.quantity, version = version + 1, updated_at = coalesce(NEW.created_at, current_timestamp)
+                    where location_ref = NEW.location_ref and product_id = NEW.product_id;
+    return new;
+end $$;
+
+create trigger stock_movements_update_stock after insert on stock_movements for each row execute function stock_movements_update_stock();
+
+create or replace function stock_movements_no_change() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return new;
+    end if;
+    if NEW.location_ref <> OLD.location_ref or NEW.product_id <> OLD.product_id or NEW.movement_type <> OLD.movement_type or NEW.quantity <> OLD.quantity then
+        raise exception 'AUTOBATTERY: A stock movement cannot be changed after it is saved.';
+    end if;
+    return new;
+end $$;
+
+create trigger stock_movements_no_change before update on stock_movements for each row execute function stock_movements_no_change();
+
+create or replace function stock_movements_no_delete() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return old;
+    end if;
+    if true then
+        raise exception 'AUTOBATTERY: A stock movement cannot be deleted.';
+    end if;
+    return old;
+end $$;
+
+create trigger stock_movements_no_delete before delete on stock_movements for each row execute function stock_movements_no_delete();
+
+drop procedure if exists inventory_stock_report;
+
+create procedure inventory_stock_report(in p_from date, in p_to date, in p_location uuid, inout report refcursor) language plpgsql as $$
+begin
+    open report for
+select p.sku, p.name, p.brand,
+    sum(b.on_hand) as on_hand,
+    sum(case when b.on_hand > 0 then b.on_hand * b.avg_cost else 0 end) as stock_value,
+    coalesce((select sum(m.quantity) from stock_movements m
+        where m.product_id = p.id and m.movement_type = 'receipt' and m.occurred_at >= p_from and m.occurred_at < p_to
+        and (p_location is null or m.location_ref = p_location)), 0) as received,
+    coalesce((select sum(0 - m.quantity) from stock_movements m
+        where m.product_id = p.id and m.movement_type in ('sale', 'return') and m.occurred_at >= p_from and m.occurred_at < p_to
+        and (p_location is null or m.location_ref = p_location)), 0) as sold
+from products p
+join stock_balances b on b.product_id = p.id
+where (p_location is null or b.location_ref = p_location)
+group by p.id, p.sku, p.name, p.brand
+order by sold desc, on_hand desc, p.sku;
+end $$;
+
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000000_create_users_table', 1);
 
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000001_create_cache_table', 1);
@@ -171,6 +243,10 @@ insert into "migrations" ("migration", "batch") values ('2026_12_31_100000_add_w
 insert into "migrations" ("migration", "batch") values ('2026_12_31_120000_drop_copied_tables', 1);
 
 insert into "migrations" ("migration", "batch") values ('2026_12_31_130000_read_orders_from_procurement', 1);
+
+insert into "migrations" ("migration", "batch") values ('2026_12_31_160000_add_triggers_and_procedure', 1);
+
+select set_config('autobattery.quiet', 'on', false);
 
 insert into "products" ("id", "sku", "name", "brand", "series", "size", "description", "selling_price", "active", "created_at", "updated_at") values
 ('01a1ef77-d3b7-71c9-83eb-7739ff1d4fdd', 'AM-NS60', 'Amaron Go NS60', 'Amaron', 'Go', 'NS60', 'Amaron NS60', 275, true, '2026-11-19 00:22:50', '2026-10-02 08:00:00'),
@@ -6657,3 +6733,5 @@ insert into "delivery_lines" ("id", "delivery_id", "purchase_order_line_ref", "p
 ('01a2caf7-7d5d-72ee-bf59-50283c31bb12', '01a2caf7-7d52-713d-a0ad-15fda65e8bdd', '01a2caf7-7a83-73c5-8188-88de7dd8dc88', 'c5056036-9cbf-11ef-81ed-d067e528c8df', 12, 0, NULL, 258.4, '2026-12-31 10:00:00', '2026-12-31 10:00:00', true),
 ('01a2caf7-7d5f-7320-abf0-a2ba2c62ac44', '01a2caf7-7d52-713d-a0ad-15fda65e8bdd', '01a2caf7-7a83-73c5-8188-88de7e22af4d', 'c52d38e8-9cbf-11ef-81ed-d067e528c8df', 12, 0, NULL, 187, '2026-12-31 10:00:00', '2026-12-31 10:00:00', true),
 ('01a2caf7-7d60-71a0-97b1-93c8d3cf7012', '01a2caf7-7d52-713d-a0ad-15fda65e8bdd', '01a2caf7-7a84-727a-9647-90cb12b6b9f2', 'c53fb44b-9cbf-11ef-81ed-d067e528c8df', 6, 0, NULL, 204, '2026-12-31 10:00:00', '2026-12-31 10:00:00', true);
+
+select set_config('autobattery.quiet', '', false);

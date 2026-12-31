@@ -4,6 +4,8 @@ namespace App\Console\Commands;
 
 use App\Backup\Backup;
 use App\Backup\Shelf;
+use App\Database\Programs;
+use App\Database\Triggers;
 use App\Link\Sync;
 use App\Support\Systems;
 use Illuminate\Console\Command;
@@ -48,6 +50,7 @@ class Install extends Command
                 '--database' => $system, '--force' => true, '--realpath' => true,
                 '--path' => [database_path('migrations'), database_path("migrations/$system")],
             ]);
+            Programs::install($system); // also when nothing was migrated: this version's triggers and stored procedure
             if ($this->option('demo') && ! $this->loadDemo($system)) {
                 return self::FAILURE;
             }
@@ -84,7 +87,8 @@ class Install extends Command
         $sql = str_replace("\r\n", "\n", file_get_contents(database_path("sql/$folder/demo/$system.sql")));
         $rows = array_filter(preg_split($folder === 'sqlserver' ? '/\nGO\n\s*/' : '/;\n\s*\n/', $sql),
             fn ($s) => str_starts_with($s, 'insert into') && ! preg_match('/^insert into .migrations/', $s));
-        $db->transaction(fn () => array_map(fn ($s) => $db->unprepared($s), $rows));
+        // The rows already have the triggers' results in them.
+        $db->transaction(fn () => Triggers::quietly($db, $system, fn () => array_map(fn ($s) => $db->unprepared($s), $rows)));
         $this->line('  example business loaded');
 
         return true;

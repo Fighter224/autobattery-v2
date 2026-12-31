@@ -40,7 +40,7 @@ final class Link
         }
 
         if ($response->failed()) {
-            throw new LinkUnavailable(Systems::label($to).' answered '.$response->status().': '.mb_substr($response->body(), 0, 300));
+            throw new LinkUnavailable(Systems::label($to).' answered '.$response->status().': '.mb_substr((string) ($response->json('message') ?? 'no reason given'), 0, 300));
         }
 
         return Refs::fill(LinkApi::smallIds($response->json() ?? []));

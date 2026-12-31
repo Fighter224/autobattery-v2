@@ -84,6 +84,72 @@ drop table if exists "link_cursors";
 
 drop table if exists "link_references";
 
+drop trigger if exists supplier_payments_update_bill on supplier_payments;
+
+drop trigger if exists supplier_payments_no_change on supplier_payments;
+
+drop trigger if exists supplier_payments_no_delete on supplier_payments;
+
+create or replace function supplier_payments_update_bill() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return new;
+    end if;
+    update supplier_bills set status = (case when paid_amount + NEW.amount >= amount then 'paid' else 'partial' end),
+                        paid_amount = paid_amount + NEW.amount, updated_at = coalesce(NEW.created_at, current_timestamp)
+                    where id = NEW.supplier_bill_id;
+    return new;
+end $$;
+
+create trigger supplier_payments_update_bill after insert on supplier_payments for each row execute function supplier_payments_update_bill();
+
+create or replace function supplier_payments_no_change() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return new;
+    end if;
+    if NEW.supplier_bill_id <> OLD.supplier_bill_id or NEW.amount <> OLD.amount or NEW.method <> OLD.method then
+        raise exception 'AUTOBATTERY: A supplier payment cannot be changed after it is saved.';
+    end if;
+    return new;
+end $$;
+
+create trigger supplier_payments_no_change before update on supplier_payments for each row execute function supplier_payments_no_change();
+
+create or replace function supplier_payments_no_delete() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return old;
+    end if;
+    if true then
+        raise exception 'AUTOBATTERY: A supplier payment cannot be deleted.';
+    end if;
+    return old;
+end $$;
+
+create trigger supplier_payments_no_delete before delete on supplier_payments for each row execute function supplier_payments_no_delete();
+
+drop procedure if exists accounting_supplier_report;
+
+create procedure accounting_supplier_report(in p_from date, in p_to date, in p_today date, inout report refcursor) language plpgsql as $$
+begin
+    open report for
+select b.supplier_ref,
+    count(b.id) as bills,
+    sum(b.amount) as billed,
+    sum(coalesce(p.paid, 0)) as paid,
+    sum(b.amount - coalesce(p.paid, 0)) as owed,
+    sum(case when b.due_date < p_today then b.amount - coalesce(p.paid, 0) else 0 end) as overdue,
+    max(p.last_paid) as last_paid
+from supplier_bills b
+left join (
+    select supplier_bill_id, sum(amount) as paid, max(paid_at) as last_paid from supplier_payments group by supplier_bill_id
+) p on p.supplier_bill_id = b.id
+where b.kind = 'goods' and b.status in ('unpaid', 'partial', 'paid') and b.bill_date >= p_from and b.bill_date < p_to
+group by b.supplier_ref
+order by owed desc, billed desc;
+end $$;
+
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000000_create_users_table', 1);
 
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000001_create_cache_table', 1);
@@ -99,6 +165,10 @@ insert into "migrations" ("migration", "batch") values ('2026_12_22_130000_add_p
 insert into "migrations" ("migration", "batch") values ('2026_12_22_140000_create_notifications_table', 1);
 
 insert into "migrations" ("migration", "batch") values ('2026_12_31_120000_drop_copied_tables', 1);
+
+insert into "migrations" ("migration", "batch") values ('2026_12_31_160000_add_triggers_and_procedure', 1);
+
+select set_config('autobattery.quiet', 'on', false);
 
 insert into "supplier_bills" ("id", "bill_number", "supplier_ref", "receipt_ref", "bill_date", "due_date", "amount", "paid_amount", "status", "recorded_by", "created_at", "updated_at", "kind") values
 ('6ffecb80-dcd4-5827-97fe-62a7fa7fe89e', 'DO-45920', '01a2caf7-4032-7315-a3a1-7377e7f7bd2d', '01a2caf7-426c-70c7-bca2-fbcb4668b958', '2026-10-05', '2026-11-19', 128316, 0, 'unpaid', NULL, '2026-10-05 10:00:00', '2026-10-05 10:00:00', 'goods'),
@@ -228,3 +298,5 @@ insert into "operating_expenses" ("id", "category", "location_ref", "description
 ('01a2caf7-7dc6-711f-8bd5-1ff38cf822c5', 'maintenance', 'e0cb7ca5-cb0e-5c6c-9299-5233a4a695bf', 'Replace shop signboard light', 850, '2026-12-31', 'MAI-261231-581', 'submitted', 1, NULL, NULL, NULL, '2026-12-31 14:41:49', '2026-12-31 14:41:49', NULL),
 ('01a2caf7-7dc7-72bb-be2f-8b222230bede', 'transport', '84c14b20-2699-5bb1-beb4-fca8c0c3d344', 'Lorry tyre replacement', 1240, '2026-12-31', 'TRA-261231-808', 'submitted', 1, NULL, NULL, NULL, '2026-12-31 14:41:49', '2026-12-31 14:41:49', NULL),
 ('01a2caf7-7dc7-72bb-be2f-8b22223aa7d9', 'other', '4acf1672-69c1-11ef-8e56-401a58b01058', 'Staff lunch, no receipt', 180, '2026-12-31', 'OTH-261231-548', 'rejected', 1, 1, '2026-12-31 14:41:49', 'No receipt attached. Please submit again with the receipt.', '2026-12-31 14:41:49', '2026-12-31 14:41:49', NULL);
+
+select set_config('autobattery.quiet', '', false);

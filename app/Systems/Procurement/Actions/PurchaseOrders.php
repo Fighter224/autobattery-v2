@@ -3,6 +3,7 @@
 namespace App\Systems\Procurement\Actions;
 
 use App\Link\Outbox;
+use App\Support\Locked;
 use App\Support\Numbers;
 use App\Systems\Procurement\Models\PurchaseOrder;
 use App\Systems\Procurement\Models\PurchaseOrderLine;
@@ -73,6 +74,8 @@ final class PurchaseOrders
                     $line->increment('received_qty', $goodQty);
                 }
             }
+            Locked::fresh($po); // the trigger purchase_order_lines_update_order has set the status from the good units
+            // Left to do here: a delivery without good units, and defective units that will not be replaced.
             // A closed or cancelled order keeps its status: the goods still arrived and are recorded.
             if (in_array($po->status, ['ordered', 'partially_received'], true)) {
                 // Inventory says when nothing more is to come: it knows which defective units will not be replaced.

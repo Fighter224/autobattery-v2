@@ -1,0 +1,1 @@
+@include('errors.page', ['code' => 500, 'title' => "Something went wrong", 'text' => "The last step was not finished. Try again. If it keeps happening, tell your admin the code and time below.", 'retry' => true])

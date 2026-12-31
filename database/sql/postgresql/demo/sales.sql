@@ -106,6 +106,75 @@ drop table if exists "link_cursors";
 
 drop table if exists "link_references";
 
+drop trigger if exists payments_update_invoice on payments;
+
+drop trigger if exists payments_no_change on payments;
+
+drop trigger if exists payments_no_delete on payments;
+
+create or replace function payments_update_invoice() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return new;
+    end if;
+    update invoices set payment_status = (case when paid_total + NEW.amount >= net_total then 'paid' else 'partial' end),
+                        paid_total = paid_total + NEW.amount, updated_at = coalesce(NEW.created_at, current_timestamp)
+                    where id = NEW.invoice_id;
+    return new;
+end $$;
+
+create trigger payments_update_invoice after insert on payments for each row execute function payments_update_invoice();
+
+create or replace function payments_no_change() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return new;
+    end if;
+    if NEW.invoice_id <> OLD.invoice_id or NEW.amount <> OLD.amount or NEW.method <> OLD.method then
+        raise exception 'AUTOBATTERY: A payment cannot be changed after it is saved.';
+    end if;
+    return new;
+end $$;
+
+create trigger payments_no_change before update on payments for each row execute function payments_no_change();
+
+create or replace function payments_no_delete() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return old;
+    end if;
+    if true then
+        raise exception 'AUTOBATTERY: A payment cannot be deleted.';
+    end if;
+    return old;
+end $$;
+
+create trigger payments_no_delete before delete on payments for each row execute function payments_no_delete();
+
+drop procedure if exists sales_battery_report;
+
+create procedure sales_battery_report(in p_from date, in p_to date, in p_location uuid, inout report refcursor) language plpgsql as $$
+begin
+    open report for
+select t.sku, max(t.description) as name,
+    sum(t.quantity) as units,
+    count(distinct i.id) as invoices,
+    count(distinct c.id) as customers,
+    sum(case when w.id is not null then t.quantity else 0 end) as with_warranty,
+    sum(t.net_amount) as sales,
+    sum(t.net_amount) * 100.0 / nullif((select sum(a.net_amount) from invoice_items a join invoices ai on ai.id = a.invoice_id
+        where ai.status in ('issued', 'completed') and ai.issued_at >= p_from and ai.issued_at < p_to
+        and (p_location is null or ai.location_ref = p_location)), 0) as share
+from invoice_items t
+join invoices i on i.id = t.invoice_id
+join customers c on c.id = i.customer_id
+left join warranties w on w.id = t.warranty_id
+where i.status in ('issued', 'completed') and i.issued_at >= p_from and i.issued_at < p_to
+    and (p_location is null or i.location_ref = p_location)
+group by t.sku
+order by units desc, sales desc, t.sku;
+end $$;
+
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000000_create_users_table', 1);
 
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000001_create_cache_table', 1);
@@ -119,6 +188,10 @@ insert into "migrations" ("migration", "batch") values ('2026_12_22_130000_add_p
 insert into "migrations" ("migration", "batch") values ('2026_12_22_140000_create_notifications_table', 1);
 
 insert into "migrations" ("migration", "batch") values ('2026_12_31_120000_drop_copied_tables', 1);
+
+insert into "migrations" ("migration", "batch") values ('2026_12_31_160000_add_triggers_and_procedure', 1);
+
+select set_config('autobattery.quiet', 'on', false);
 
 insert into "customers" ("id", "name", "ic_no", "phone", "email", "notes", "active", "created_at", "updated_at") values
 ('01a2caf7-4033-7012-9dd8-9b5d4f62b254', 'Ahmad Hassan', NULL, '015-974 8898', NULL, NULL, true, '2026-10-02 08:00:00', '2026-10-02 08:00:00'),
@@ -5182,3 +5255,5 @@ insert into "link_outbox" ("event_id", "destination", "kind", "record_id", "vers
 insert into "link_outbox" ("event_id", "destination", "kind", "record_id", "version", "payload", "status", "attempts", "next_attempt_at", "last_error", "sent_at", "created_at", "updated_at") values
 ('64366aa1-3bd9-4c16-842a-3bc75cd02932', 'inventory', 'invoice.issued', '01a2caf7-7dba-7340-9aec-429942f1afe0', 1, '{"invoice_id":"01a2caf7-7dba-7340-9aec-429942f1afe0","invoice_number":"INV-BKCBANDARSERIALAM-261231-001","location_id":"30ecaf0e-69bb-11ef-8e56-401a58b01058","items":[{"product_id":"f3c9b926-9cbf-11ef-81ed-d067e528c8df","quantity":1}]}', 'sent', 1, NULL, NULL, '2026-12-31 09:05:00', '2026-12-31 09:05:00', '2026-12-31 09:05:00'),
 ('d97affe2-d959-4312-a9a6-e234675cedb1', 'inventory', 'invoice.issued', '01a2caf7-7dc1-701a-8c41-a6fb29664e07', 1, '{"invoice_id":"01a2caf7-7dc1-701a-8c41-a6fb29664e07","invoice_number":"INV-BKCBENUT-261231-001","location_id":"4acf1672-69c1-11ef-8e56-401a58b01058","items":[{"product_id":"c4749bd6-9cbf-11ef-81ed-d067e528c8df","quantity":1}]}', 'sent', 1, NULL, NULL, '2026-12-31 14:30:00', '2026-12-31 14:30:00', '2026-12-31 14:30:00');
+
+select set_config('autobattery.quiet', '', false);

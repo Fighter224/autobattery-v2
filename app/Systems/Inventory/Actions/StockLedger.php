@@ -2,6 +2,7 @@
 
 namespace App\Systems\Inventory\Actions;
 
+use App\Database\Triggers;
 use App\Systems\Inventory\Models\Product;
 use App\Systems\Inventory\Models\StockBalance;
 use App\Systems\Inventory\Models\StockMovement;
@@ -11,8 +12,8 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Every change to stock goes through here: it writes a stock movement and updates the balance
- * for that location and product in one transaction. A movement from another system carries
+ * Every change to stock goes through here: it writes a stock movement, and the database trigger stock_movements_update_stock
+ * changes the balance and average cost for that location and product, in one transaction. A movement from another system carries
  * source_system + source_ref, so receiving the same event twice changes nothing.
  */
 final class StockLedger
@@ -45,23 +46,17 @@ final class StockLedger
                 throw ValidationException::withMessages(['quantity' => "Only {$balance->on_hand} in stock."]);
             }
             unset($extra['must_have_stock']);
+            $extra = array_filter($extra, fn ($v) => $v !== null);
 
-            // Moving average cost: incoming stock with a cost changes the average; outgoing stock leaves at the average.
-            $cost = $extra['unit_cost'] ?? null;
-            if ($quantity > 0 && $cost !== null) {
-                $before = max($balance->on_hand, 0);
-                $balance->avg_cost = $before + $quantity > 0
-                    ? (($before * (float) $balance->avg_cost) + ($quantity * (float) $cost)) / ($before + $quantity)
-                    : $cost;
-            }
-            $balance->on_hand += $quantity;
-            $balance->version++;
-            $balance->save();
-
-            return StockMovement::create($extra + [
+            // The trigger does the rest. Moving average cost: incoming stock with a cost changes the average; stock without a cost
+            // of its own moves at the average, which leaves it as it is.
+            $movement = StockMovement::create($extra + [
                 'location_ref' => $locationId, 'product_id' => $productId, 'movement_type' => $type, 'quantity' => $quantity,
-                'unit_cost' => $cost ?? $balance->avg_cost, 'occurred_at' => now(),
+                'unit_cost' => $balance->avg_cost, 'occurred_at' => now(),
             ]);
+            Triggers::expect((int) StockBalance::whereKey($balance->getKey())->value('on_hand') === $balance->on_hand + $quantity, 'Inventory');
+
+            return $movement;
         });
     }
 

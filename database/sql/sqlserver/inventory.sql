@@ -235,6 +235,78 @@ GO
 if object_id(N'"incoming_orders"', 'U') is not null drop table "incoming_orders";
 GO
 
+drop trigger if exists stock_movements_update_stock;
+GO
+
+drop trigger if exists stock_movements_no_change;
+GO
+
+drop trigger if exists stock_movements_no_delete;
+GO
+
+create trigger stock_movements_update_stock on stock_movements after insert as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    insert into stock_balances (id, location_ref, product_id, on_hand, avg_cost, reorder_level, version, created_at, updated_at)
+                    select newid(), i.location_ref, i.product_id, 0, 0, 0, 1, coalesce(max(i.created_at), current_timestamp), coalesce(max(i.created_at), current_timestamp)
+                    from inserted i where not exists (
+                        select 1 from stock_balances b where b.location_ref = i.location_ref and b.product_id = i.product_id)
+                    group by i.location_ref, i.product_id;
+    update b set avg_cost = case when m.goods > 0 then
+                        round(((case when b.on_hand > 0 then b.on_hand else 0 end) * b.avg_cost + m.cost) * 1.0
+                            / ((case when b.on_hand > 0 then b.on_hand else 0 end) + m.goods), 4) else b.avg_cost end,
+                        on_hand = b.on_hand + m.quantity, version = b.version + 1, updated_at = coalesce(m.at, current_timestamp)
+                    from stock_balances b join (
+                        select location_ref, product_id, sum(quantity) as quantity, max(created_at) as at,
+                            sum(case when quantity > 0 and unit_cost is not null then quantity else 0 end) as goods,
+                            sum(case when quantity > 0 and unit_cost is not null then quantity * unit_cost else 0 end) as cost
+                        from inserted group by location_ref, product_id
+                    ) m on m.location_ref = b.location_ref and m.product_id = b.product_id;
+end;
+GO
+
+create trigger stock_movements_no_change on stock_movements after update as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    if exists (select 1 from inserted i join deleted d on d.id = i.id where i.location_ref <> d.location_ref or i.product_id <> d.product_id or i.movement_type <> d.movement_type or i.quantity <> d.quantity)
+        throw 51000, 'AUTOBATTERY: A stock movement cannot be changed after it is saved.', 1;
+end;
+GO
+
+create trigger stock_movements_no_delete on stock_movements after delete as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    if exists (select 1 from deleted)
+        throw 51000, 'AUTOBATTERY: A stock movement cannot be deleted.', 1;
+end;
+GO
+
+drop procedure if exists inventory_stock_report;
+GO
+
+create procedure inventory_stock_report @p_from date, @p_to date, @p_location uniqueidentifier as
+begin
+    set nocount on;
+select p.sku, p.name, p.brand,
+    sum(b.on_hand) as on_hand,
+    sum(case when b.on_hand > 0 then b.on_hand * b.avg_cost else 0 end) as stock_value,
+    coalesce((select sum(m.quantity) from stock_movements m
+        where m.product_id = p.id and m.movement_type = 'receipt' and m.occurred_at >= @p_from and m.occurred_at < @p_to
+        and (@p_location is null or m.location_ref = @p_location)), 0) as received,
+    coalesce((select sum(0 - m.quantity) from stock_movements m
+        where m.product_id = p.id and m.movement_type in ('sale', 'return') and m.occurred_at >= @p_from and m.occurred_at < @p_to
+        and (@p_location is null or m.location_ref = @p_location)), 0) as sold
+from products p
+join stock_balances b on b.product_id = p.id
+where (@p_location is null or b.location_ref = @p_location)
+group by p.id, p.sku, p.name, p.brand
+order by sold desc, on_hand desc, p.sku;
+end;
+GO
+
 insert into [migrations] ([migration], [batch]) values (N'0001_01_01_000000_create_users_table', 1);
 GO
 
@@ -260,6 +332,9 @@ insert into [migrations] ([migration], [batch]) values (N'2026_12_31_120000_drop
 GO
 
 insert into [migrations] ([migration], [batch]) values (N'2026_12_31_130000_read_orders_from_procurement', 1);
+GO
+
+insert into [migrations] ([migration], [batch]) values (N'2026_12_31_160000_add_triggers_and_procedure', 1);
 GO
 
 insert into [products] ([active], [brand], [created_at], [description], [id], [name], [selling_price], [series], [size], [sku], [updated_at]) values (1, N'Amaron', N'2026-11-19 00:22:50', N'Amaron NS60', N'01a1ef77-d3b7-71c9-83eb-7739ff1d4fdd', N'Amaron Go NS60', N'0.00', N'Go', N'NS60', N'AM-NS60', N'2026-11-19 00:22:50'), (1, N'Amaron', N'2026-11-30 19:02:53', N'40 Ah, 400 CCA, 12 V', N'61ac6013-9c1d-11ef-81ed-d067e528c8df', N'Amaron Onyx EFB M42L', N'0.00', N'Onyx', N'EFB M42L', N'AMARON DURO EFB M42L', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'40 Ah, 400 CCA, 12 V', N'61b12c46-9c1d-11ef-81ed-d067e528c8df', N'Amaron Onyx EFB M42R', N'0.00', N'Onyx', N'EFB M42R', N'AMARON DURO EFB M42R', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'70 Ah, 660 CCA, 12 V', N'61b41dc1-9c1d-11ef-81ed-d067e528c8df', N'Amaron Onyx EFB Q85', N'0.00', N'Onyx', N'EFB Q85', N'AMARON DURO EFB Q85', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'35 Ah, 265 CCA, 12 V', N'61b6ee8b-9c1d-11ef-81ed-d067e528c8df', N'Amaron Go NS40ZL', N'0.00', N'Go', N'NS40ZL', N'AMARON GO NS40ZL/38B20L', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'45 Ah, 295 CCA, 12 V', N'61b96b4c-9c1d-11ef-81ed-d067e528c8df', N'Amaron Go NS60L', N'0.00', N'Go', N'NS60L', N'AMARON GO NS60L/46B24L', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'45 Ah, 295 CCA, 12 V', N'61bcb389-9c1d-11ef-81ed-d067e528c8df', N'Amaron Go NS60LS', N'0.00', N'Go', N'NS60LS', N'AMARON GO NS60LS/46B24LS', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'45 Ah, 295 CCA, 12 V', N'61bfc860-9c1d-11ef-81ed-d067e528c8df', N'Amaron Go NS60R', N'0.00', N'Go', N'NS60R', N'AMARON GO NS60R/46B24R', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'45 Ah, 295 CCA, 12 V', N'61c31eb6-9c1d-11ef-81ed-d067e528c8df', N'Amaron Go NS60RS', N'0.00', N'Go', N'NS60RS', N'AMARON GO NS60RS/46B24RS', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'50 Ah, 420 CCA, 12 V', N'61c610cf-9c1d-11ef-81ed-d067e528c8df', N'Amaron Go NS70L', N'0.00', N'Go', N'NS70L', N'AMARON GO NS70L/65D26L', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'50 Ah, 420 CCA, 12 V', N'61c95b81-9c1d-11ef-81ed-d067e528c8df', N'Amaron Go NS70R', N'0.00', N'Go', N'NS70R', N'AMARON GO NS70R/65D26R', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'70 Ah, 600 CCA, 12 V', N'61cc68ff-9c1d-11ef-81ed-d067e528c8df', N'Amaron Go N70ZL', N'0.00', N'Go', N'N70ZL', N'AMARON GO NX120L/95D31L', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'70 Ah, 600 CCA, 12 V', N'61cf93a6-9c1d-11ef-81ed-d067e528c8df', N'Amaron Go N70ZR', N'0.00', N'Go', N'N70ZR', N'AMARON GO NX120R/95D31R', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'48 Ah, 320 CCA, 12 V', N'61d4a176-9c1d-11ef-81ed-d067e528c8df', N'Amaron Go D23L', N'0.00', N'Go', N'D23L', N'AMARON GO 55D23L', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'60 Ah, 550 CCA, 12 V', N'61d77a7b-9c1d-11ef-81ed-d067e528c8df', N'Amaron Hilife D23L', N'0.00', N'Hilife', N'D23L', N'AMARON HILIFE 85D23L', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'65 Ah, 600 CCA, 12 V', N'61db1146-9c1d-11ef-81ed-d067e528c8df', N'Amaron Hilife NS70L', N'0.00', N'Hilife', N'NS70L', N'AMARON HILIFE 95D26L', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'45 Ah, 380 CCA, 12 V', N'61de4860-9c1d-11ef-81ed-d067e528c8df', N'Amaron Hilife NS60L', N'0.00', N'Hilife', N'NS60L', N'AMARON HILIFE NS60L/55B24L', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'45 Ah, 380 CCA, 12 V', N'61e15561-9c1d-11ef-81ed-d067e528c8df', N'Amaron Hilife NS60LS', N'0.00', N'Hilife', N'NS60LS', N'AMARON HILIFE NS60LS/55B24LS', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'45 Ah, 380 CCA, 12 V', N'61e45550-9c1d-11ef-81ed-d067e528c8df', N'Amaron Hilife NS60R', N'0.00', N'Hilife', N'NS60R', N'AMARON HILIFE NS60R/55B24R', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'45 Ah, 380 CCA, 12 V', N'61e7b769-9c1d-11ef-81ed-d067e528c8df', N'Amaron Hilife NS60R', N'0.00', N'Hilife', N'NS60R', N'AMARON HILIFE NS60R/55B24RS', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'100 Ah, 900 CCA, 12 V', N'61eaaf73-9c1d-11ef-81ed-d067e528c8df', N'Amaron Pro LN5', N'0.00', N'Pro', N'LN5', N'AMARON PRO DIN100L', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'55 Ah, 430 CCA, 12 V', N'61edcf58-9c1d-11ef-81ed-d067e528c8df', N'Amaron Pro LN2L', N'0.00', N'Pro', N'LN2L', N'AMARON PRO DIN55L', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'55 Ah, 430 CCA, 12 V', N'61f06d19-9c1d-11ef-81ed-d067e528c8df', N'Amaron Pro LN2R', N'0.00', N'Pro', N'LN2R', N'AMARON PRO DIN55R', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'74 Ah, 690 CCA, 12 V', N'61f3be4a-9c1d-11ef-81ed-d067e528c8df', N'Amaron Pro LN3', N'0.00', N'Pro', N'LN3', N'AMARON PRO DIN74L', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'80 Ah, 730 CCA, 12 V', N'6207197a-9c1d-11ef-81ed-d067e528c8df', N'Amaron Pro LN4L', N'0.00', N'Pro', N'LN4L', N'AMARON PRO DIN80L', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'45 Ah, 365 CCA, 12 V', N'620f1ee5-9c1d-11ef-81ed-d067e528c8df', N'Amaron Pro LN1L', N'0.00', N'Pro', N'LN1L', N'AMARON PRO LN1', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:53', N'60 Ah, 550 CCA, 12 V', N'623a671c-9c1d-11ef-81ed-d067e528c8df', N'Amaron Pro LN2L', N'0.00', N'Pro', N'LN2L', N'AMARON PRO LN2', N'2026-11-30 19:02:53'), (1, N'Amaron', N'2026-11-30 19:02:54', N'74 Ah, 690 CCA, 12 V', N'623f0b99-9c1d-11ef-81ed-d067e528c8df', N'Amaron Pro LN3', N'0.00', N'Pro', N'LN3', N'AMARON PRO LN3', N'2026-11-30 19:02:54'), (1, N'Amaron', N'2026-11-30 19:02:54', N'80 Ah, 730 CCA, 12 V', N'6272383b-9c1d-11ef-81ed-d067e528c8df', N'Amaron Pro LN4L', N'0.00', N'Pro', N'LN4L', N'AMARON PRO LN4', N'2026-11-30 19:02:54'), (1, N'Amaron', N'2026-11-30 19:02:54', N'100 Ah, 900 CCA, 12 V', N'62976c41-9c1d-11ef-81ed-d067e528c8df', N'Amaron Pro LN5', N'0.00', N'Pro', N'LN5', N'AMARON PRO LN5', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'85 Ah, 657 CCA, 12 V', N'c3a78a61-9cbf-11ef-81ed-d067e528c8df', N'Century Hybrid N100', N'0.00', N'Hybrid', N'N100', N'CENTURY HYBRID WET N100', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'110 Ah, 720 CCA, 12 V', N'c3ae3538-9cbf-11ef-81ed-d067e528c8df', N'Century Hybrid N120', N'0.00', N'Hybrid', N'N120', N'CENTURY HYBRID WET N120', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'120 Ah, 815 CCA, 12 V', N'c3b43e73-9cbf-11ef-81ed-d067e528c8df', N'Century Hybrid N150', N'0.00', N'Hybrid', N'N150', N'CENTURY HYBRID WET N150', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'150 Ah, 1020 CCA, 12 V', N'c3badc14-9cbf-11ef-81ed-d067e528c8df', N'Century Hybrid N200', N'0.00', N'Hybrid', N'N200', N'CENTURY HYBRID WET N200', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'65 Ah, 550 CCA, 12 V', N'c3c05e01-9cbf-11ef-81ed-d067e528c8df', N'Century Hybrid N70ZL', N'0.00', N'Hybrid', N'N70ZL', N'CENTURY HYBRID WET N70ZL', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'65 Ah, 550 CCA, 12 V', N'c3c66fb5-9cbf-11ef-81ed-d067e528c8df', N'Century Hybrid N70ZR', N'0.00', N'Hybrid', N'N70ZR', N'CENTURY HYBRID WET N70ZR', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'55 Ah, 420 CCA, 12 V', N'c3cc7fa5-9cbf-11ef-81ed-d067e528c8df', N'Century Hybrid NS70L', N'0.00', N'Hybrid', N'NS70L', N'CENTURY HYBRID WET NS70L', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'55 Ah, 420 CCA, 12 V', N'c3d2d9e9-9cbf-11ef-81ed-d067e528c8df', N'Century Hybrid NS70R', N'0.00', N'Hybrid', N'NS70R', N'CENTURY HYBRID WET NS70R', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'70 Ah, 610 CCA, 12 V', N'c3d8a648-9cbf-11ef-81ed-d067e528c8df', N'Century Marathoner Max D23L', N'0.00', N'Marathoner Max', N'D23L', N'CENTURY MARATHONER MAX 75D23L', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'100 Ah, 900 CCA, 12 V', N'c3dd3a50-9cbf-11ef-81ed-d067e528c8df', N'Century Marathoner Max LN5', N'0.00', N'Marathoner Max', N'LN5', N'CENTURY MARATHONER MAX DIN100L', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'60 Ah, 550 CCA, 12 V', N'c3e3b283-9cbf-11ef-81ed-d067e528c8df', N'Century Marathoner Max LN2L', N'0.00', N'Marathoner Max', N'LN2L', N'CENTURY MARATHONER MAX DIN55L', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'60 Ah, 550 CCA, 12 V', N'c3ea63c9-9cbf-11ef-81ed-d067e528c8df', N'Century Marathoner Max LN2R', N'0.00', N'Marathoner Max', N'LN2R', N'CENTURY MARATHONER MAX DIN55R', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'66 Ah, 680 CCA, 12 V', N'c3f04c22-9cbf-11ef-81ed-d067e528c8df', N'Century Marathoner Max LN3', N'0.00', N'Marathoner Max', N'LN3', N'CENTURY MARATHONER MAX DIN66L', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'95 Ah, 790 CCA, 12 V', N'c3f5b4af-9cbf-11ef-81ed-d067e528c8df', N'Century Marathoner Max LN4L', N'0.00', N'Marathoner Max', N'LN4L', N'CENTURY MARATHONER MAX DIN80L', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'45 Ah, 500 CCA, 12 V', N'c3fdff58-9cbf-11ef-81ed-d067e528c8df', N'Century Marathoner Max EFB M42L', N'0.00', N'Marathoner Max', N'EFB M42L', N'CENTURY MARATHONER MAX EFB M42L', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'45 Ah, 500 CCA, 12 V', N'c406ebe4-9cbf-11ef-81ed-d067e528c8df', N'Century Marathoner Max EFB M42R', N'0.00', N'Marathoner Max', N'EFB M42R', N'CENTURY MARATHONER MAX EFB M42R', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'100 Ah, 800 CCA, 12 V', N'c41b51c9-9cbf-11ef-81ed-d067e528c8df', N'Century Marathoner Max N100', N'0.00', N'Marathoner Max', N'N100', N'CENTURY MARATHONER MAX N100', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'140 Ah, 900 CCA, 12 V', N'c4206b85-9cbf-11ef-81ed-d067e528c8df', N'Century Marathoner Max N120', N'0.00', N'Marathoner Max', N'N120', N'CENTURY MARATHONER MAX N120', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'150 Ah, 1000 CCA, 12 V', N'c4280347-9cbf-11ef-81ed-d067e528c8df', N'Century Marathoner Max N150', N'0.00', N'Marathoner Max', N'N150', N'CENTURY MARATHONER MAX N150', N'2026-11-30 19:02:54'), (1, N'Century', N'2026-11-30 19:02:54', N'205 Ah, 1206 CCA, 12 V', N'c42eb927-9cbf-11ef-81ed-d067e528c8df', N'Century Marathoner Max N200', N'0.00', N'Marathoner Max', N'N200', N'CENTURY MARATHONER MAX N200', N'2026-11-30 19:02:54');

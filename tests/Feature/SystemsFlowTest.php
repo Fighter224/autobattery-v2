@@ -181,8 +181,7 @@ class SystemsFlowTest extends TestCase
         $this->assertSame(['paid', '1080.00'], [$bill->fresh()->status, $bill->fresh()->paid_amount]);
 
         // Supplier bills are paid in full only. One part paid before that rule is listed under Unpaid, and paying it takes the rest.
-        $bill->payments()->delete();
-        $bill->refresh()->update(['status' => 'unpaid', 'paid_amount' => 0]);
+        $bill = SupplierBill::create(['bill_number' => 'DO-OLD', 'status' => 'unpaid', 'paid_amount' => 0] + $bill->only(['supplier_ref', 'bill_date', 'due_date', 'amount', 'kind']));
         try {
             Bills::pay($bill, 500, 'transfer', null, today()->toDateString(), null);
             $this->fail('A part payment was accepted.');
@@ -372,6 +371,12 @@ class SystemsFlowTest extends TestCase
     {
         $this->postJson('/link/hq/feed.locations')->assertUnauthorized();
         $this->withToken('test-token')->postJson('/link/hq/feed.locations')->assertOk()->assertJsonCount(39, 'records');
+        // Every list a system asks another for has an address that works over the network.
+        preg_match_all("/'([a-z]+):(feed\.[^']+)'/", file_get_contents(app_path('Link/LinkApi.php')), $feeds, PREG_SET_ORDER);
+        $this->assertGreaterThan(8, count($feeds));
+        foreach ($feeds as [, $system, $action]) {
+            $this->withToken('test-token')->postJson("/link/$system/$action")->assertOk()->assertJsonStructure(['records']);
+        }
         $this->withToken('test-token')->postJson('/link/sales/summary')->assertOk()->assertJsonStructure(['metrics', 'waiting_events']);
     }
 

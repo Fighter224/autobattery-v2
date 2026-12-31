@@ -3,6 +3,7 @@
 namespace App\Systems\Hq\Filament\Resources\Staff;
 
 use App\Models\Logins\HqUser;
+use App\Support\Act;
 use App\Systems\Hq\Models\Location;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Select;
@@ -64,7 +65,10 @@ class StaffResource extends Resource
         ])->filters([
             SelectFilter::make('location_id')->label('Location')->relationship('location', 'name')->searchable(),
             TernaryFilter::make('active')->placeholder('All')->trueLabel('Active')->falseLabel('Inactive'),
-        ])->recordActions([EditAction::make()])->defaultSort('name');
+        ])->recordActions([
+            // The database refuses to lose its last admin (trigger users_keep_one_admin_update).
+            EditAction::make()->successNotification(null)->using(fn (HqUser $record, array $data) => Act::run(fn () => tap($record)->update($data), 'Saved')),
+        ])->defaultSort('name');
     }
 
     public static function getPages(): array

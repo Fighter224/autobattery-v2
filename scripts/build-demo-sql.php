@@ -9,6 +9,10 @@
  *
  * Build all five together: records in one system point to records in the others.
  */
+use App\Database\Triggers;
+
+require __DIR__.'/../vendor/autoload.php';
+
 $root = dirname(__DIR__);
 $source = rtrim($argv[1] ?? "$root/database", '/');
 $login = '/\b[a-z]+@gmail\.com$|@autobattery\.test$/';     // only made-up logins may end up in these files
@@ -24,10 +28,14 @@ foreach (['mysql' => ['`', '`'], 'postgresql' => ['"', '"'], 'sqlserver' => ['['
         // The tables only: leave out the starting rows, the demo data already has them.
         $base = preg_split($engine === 'sqlserver' ? '/\nGO\n\s*/' : '/;\n\s*\n/', preg_replace('/\nGO\s*$/', '', rtrim(file_get_contents("$root/database/sql/$engine/$system.sql"))));
         $end = $engine === 'mysql' ? 'SET FOREIGN_KEY_CHECKS = 1' : null;
-        $statements = array_values(array_filter(array_map(fn ($s) => rtrim(trim($s), ';'), $base),
+        $statements = array_values(array_filter(array_map(fn ($s) => preg_replace('/DELIMITER$/', 'DELIMITER ', rtrim(trim($s), ';')), $base),
             fn ($s) => $s !== '' && $s !== $end && (! str_starts_with($s, 'insert into') || preg_match('/^insert into .migrations/', $s))));
         $statements[0] = str_replace(['build-sql.php from the migrations and database/starter', 'Import into an EMPTY database. Login:'],
             ['build-demo-sql.php, with the example business', 'Import into an EMPTY database, and import all five systems. Login:'], $statements[0]);
+
+        // The rows below already have the triggers' results in them, so the triggers wait until they are in.
+        [$quiet, $again] = Triggers::quietStatements(['postgresql' => 'pgsql', 'sqlserver' => 'sqlsrv'][$engine] ?? $engine);
+        $statements[] = $quiet;
 
         // Parents before children, in the order the tables were made; users last (HQ users point to locations).
         $tables = $db->query("select name from sqlite_master where type = 'table' and name not like 'sqlite%' order by rowid")->fetchAll(PDO::FETCH_COLUMN);
@@ -75,6 +83,7 @@ foreach (['mysql' => ['`', '`'], 'postgresql' => ['"', '"'], 'sqlserver' => ['['
                 $rowsWritten += count($chunk);
             }
         }
+        $statements[] = $again;
         if ($end) {
             $statements[] = $end;
         }

@@ -154,6 +154,78 @@ drop table if exists "incoming_order_lines";
 
 drop table if exists "incoming_orders";
 
+drop trigger if exists stock_movements_update_stock on stock_movements;
+
+drop trigger if exists stock_movements_no_change on stock_movements;
+
+drop trigger if exists stock_movements_no_delete on stock_movements;
+
+create or replace function stock_movements_update_stock() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return new;
+    end if;
+    insert into stock_balances (id, location_ref, product_id, on_hand, avg_cost, reorder_level, version, created_at, updated_at)
+                    select gen_random_uuid(), NEW.location_ref, p.id, 0, 0, 0, 1, coalesce(NEW.created_at, current_timestamp), coalesce(NEW.created_at, current_timestamp)
+                    from products p where p.id = NEW.product_id and not exists (
+                        select 1 from stock_balances b where b.location_ref = NEW.location_ref and b.product_id = NEW.product_id);
+    update stock_balances set avg_cost = (case when NEW.quantity > 0 and NEW.unit_cost is not null then
+                        round(((case when on_hand > 0 then on_hand else 0 end) * avg_cost + NEW.quantity * NEW.unit_cost) * 1.0
+                            / ((case when on_hand > 0 then on_hand else 0 end) + NEW.quantity), 4) else avg_cost end),
+                        on_hand = on_hand + NEW.quantity, version = version + 1, updated_at = coalesce(NEW.created_at, current_timestamp)
+                    where location_ref = NEW.location_ref and product_id = NEW.product_id;
+    return new;
+end $$;
+
+create trigger stock_movements_update_stock after insert on stock_movements for each row execute function stock_movements_update_stock();
+
+create or replace function stock_movements_no_change() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return new;
+    end if;
+    if NEW.location_ref <> OLD.location_ref or NEW.product_id <> OLD.product_id or NEW.movement_type <> OLD.movement_type or NEW.quantity <> OLD.quantity then
+        raise exception 'AUTOBATTERY: A stock movement cannot be changed after it is saved.';
+    end if;
+    return new;
+end $$;
+
+create trigger stock_movements_no_change before update on stock_movements for each row execute function stock_movements_no_change();
+
+create or replace function stock_movements_no_delete() returns trigger language plpgsql as $$
+begin
+    if current_setting('autobattery.quiet', true) = 'on' or pg_trigger_depth() > 1 then
+        return old;
+    end if;
+    if true then
+        raise exception 'AUTOBATTERY: A stock movement cannot be deleted.';
+    end if;
+    return old;
+end $$;
+
+create trigger stock_movements_no_delete before delete on stock_movements for each row execute function stock_movements_no_delete();
+
+drop procedure if exists inventory_stock_report;
+
+create procedure inventory_stock_report(in p_from date, in p_to date, in p_location uuid, inout report refcursor) language plpgsql as $$
+begin
+    open report for
+select p.sku, p.name, p.brand,
+    sum(b.on_hand) as on_hand,
+    sum(case when b.on_hand > 0 then b.on_hand * b.avg_cost else 0 end) as stock_value,
+    coalesce((select sum(m.quantity) from stock_movements m
+        where m.product_id = p.id and m.movement_type = 'receipt' and m.occurred_at >= p_from and m.occurred_at < p_to
+        and (p_location is null or m.location_ref = p_location)), 0) as received,
+    coalesce((select sum(0 - m.quantity) from stock_movements m
+        where m.product_id = p.id and m.movement_type in ('sale', 'return') and m.occurred_at >= p_from and m.occurred_at < p_to
+        and (p_location is null or m.location_ref = p_location)), 0) as sold
+from products p
+join stock_balances b on b.product_id = p.id
+where (p_location is null or b.location_ref = p_location)
+group by p.id, p.sku, p.name, p.brand
+order by sold desc, on_hand desc, p.sku;
+end $$;
+
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000000_create_users_table', 1);
 
 insert into "migrations" ("migration", "batch") values ('0001_01_01_000001_create_cache_table', 1);
@@ -171,6 +243,8 @@ insert into "migrations" ("migration", "batch") values ('2026_12_31_100000_add_w
 insert into "migrations" ("migration", "batch") values ('2026_12_31_120000_drop_copied_tables', 1);
 
 insert into "migrations" ("migration", "batch") values ('2026_12_31_130000_read_orders_from_procurement', 1);
+
+insert into "migrations" ("migration", "batch") values ('2026_12_31_160000_add_triggers_and_procedure', 1);
 
 insert into "products" ("active", "brand", "created_at", "description", "id", "name", "selling_price", "series", "size", "sku", "updated_at") values (true, 'Amaron', '2026-11-19 00:22:50', 'Amaron NS60', '01a1ef77-d3b7-71c9-83eb-7739ff1d4fdd', 'Amaron Go NS60', '0.00', 'Go', 'NS60', 'AM-NS60', '2026-11-19 00:22:50'), (true, 'Amaron', '2026-11-30 19:02:53', '40 Ah, 400 CCA, 12 V', '61ac6013-9c1d-11ef-81ed-d067e528c8df', 'Amaron Onyx EFB M42L', '0.00', 'Onyx', 'EFB M42L', 'AMARON DURO EFB M42L', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '40 Ah, 400 CCA, 12 V', '61b12c46-9c1d-11ef-81ed-d067e528c8df', 'Amaron Onyx EFB M42R', '0.00', 'Onyx', 'EFB M42R', 'AMARON DURO EFB M42R', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '70 Ah, 660 CCA, 12 V', '61b41dc1-9c1d-11ef-81ed-d067e528c8df', 'Amaron Onyx EFB Q85', '0.00', 'Onyx', 'EFB Q85', 'AMARON DURO EFB Q85', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '35 Ah, 265 CCA, 12 V', '61b6ee8b-9c1d-11ef-81ed-d067e528c8df', 'Amaron Go NS40ZL', '0.00', 'Go', 'NS40ZL', 'AMARON GO NS40ZL/38B20L', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '45 Ah, 295 CCA, 12 V', '61b96b4c-9c1d-11ef-81ed-d067e528c8df', 'Amaron Go NS60L', '0.00', 'Go', 'NS60L', 'AMARON GO NS60L/46B24L', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '45 Ah, 295 CCA, 12 V', '61bcb389-9c1d-11ef-81ed-d067e528c8df', 'Amaron Go NS60LS', '0.00', 'Go', 'NS60LS', 'AMARON GO NS60LS/46B24LS', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '45 Ah, 295 CCA, 12 V', '61bfc860-9c1d-11ef-81ed-d067e528c8df', 'Amaron Go NS60R', '0.00', 'Go', 'NS60R', 'AMARON GO NS60R/46B24R', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '45 Ah, 295 CCA, 12 V', '61c31eb6-9c1d-11ef-81ed-d067e528c8df', 'Amaron Go NS60RS', '0.00', 'Go', 'NS60RS', 'AMARON GO NS60RS/46B24RS', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '50 Ah, 420 CCA, 12 V', '61c610cf-9c1d-11ef-81ed-d067e528c8df', 'Amaron Go NS70L', '0.00', 'Go', 'NS70L', 'AMARON GO NS70L/65D26L', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '50 Ah, 420 CCA, 12 V', '61c95b81-9c1d-11ef-81ed-d067e528c8df', 'Amaron Go NS70R', '0.00', 'Go', 'NS70R', 'AMARON GO NS70R/65D26R', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '70 Ah, 600 CCA, 12 V', '61cc68ff-9c1d-11ef-81ed-d067e528c8df', 'Amaron Go N70ZL', '0.00', 'Go', 'N70ZL', 'AMARON GO NX120L/95D31L', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '70 Ah, 600 CCA, 12 V', '61cf93a6-9c1d-11ef-81ed-d067e528c8df', 'Amaron Go N70ZR', '0.00', 'Go', 'N70ZR', 'AMARON GO NX120R/95D31R', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '48 Ah, 320 CCA, 12 V', '61d4a176-9c1d-11ef-81ed-d067e528c8df', 'Amaron Go D23L', '0.00', 'Go', 'D23L', 'AMARON GO 55D23L', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '60 Ah, 550 CCA, 12 V', '61d77a7b-9c1d-11ef-81ed-d067e528c8df', 'Amaron Hilife D23L', '0.00', 'Hilife', 'D23L', 'AMARON HILIFE 85D23L', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '65 Ah, 600 CCA, 12 V', '61db1146-9c1d-11ef-81ed-d067e528c8df', 'Amaron Hilife NS70L', '0.00', 'Hilife', 'NS70L', 'AMARON HILIFE 95D26L', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '45 Ah, 380 CCA, 12 V', '61de4860-9c1d-11ef-81ed-d067e528c8df', 'Amaron Hilife NS60L', '0.00', 'Hilife', 'NS60L', 'AMARON HILIFE NS60L/55B24L', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '45 Ah, 380 CCA, 12 V', '61e15561-9c1d-11ef-81ed-d067e528c8df', 'Amaron Hilife NS60LS', '0.00', 'Hilife', 'NS60LS', 'AMARON HILIFE NS60LS/55B24LS', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '45 Ah, 380 CCA, 12 V', '61e45550-9c1d-11ef-81ed-d067e528c8df', 'Amaron Hilife NS60R', '0.00', 'Hilife', 'NS60R', 'AMARON HILIFE NS60R/55B24R', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '45 Ah, 380 CCA, 12 V', '61e7b769-9c1d-11ef-81ed-d067e528c8df', 'Amaron Hilife NS60R', '0.00', 'Hilife', 'NS60R', 'AMARON HILIFE NS60R/55B24RS', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '100 Ah, 900 CCA, 12 V', '61eaaf73-9c1d-11ef-81ed-d067e528c8df', 'Amaron Pro LN5', '0.00', 'Pro', 'LN5', 'AMARON PRO DIN100L', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '55 Ah, 430 CCA, 12 V', '61edcf58-9c1d-11ef-81ed-d067e528c8df', 'Amaron Pro LN2L', '0.00', 'Pro', 'LN2L', 'AMARON PRO DIN55L', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '55 Ah, 430 CCA, 12 V', '61f06d19-9c1d-11ef-81ed-d067e528c8df', 'Amaron Pro LN2R', '0.00', 'Pro', 'LN2R', 'AMARON PRO DIN55R', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '74 Ah, 690 CCA, 12 V', '61f3be4a-9c1d-11ef-81ed-d067e528c8df', 'Amaron Pro LN3', '0.00', 'Pro', 'LN3', 'AMARON PRO DIN74L', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '80 Ah, 730 CCA, 12 V', '6207197a-9c1d-11ef-81ed-d067e528c8df', 'Amaron Pro LN4L', '0.00', 'Pro', 'LN4L', 'AMARON PRO DIN80L', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '45 Ah, 365 CCA, 12 V', '620f1ee5-9c1d-11ef-81ed-d067e528c8df', 'Amaron Pro LN1L', '0.00', 'Pro', 'LN1L', 'AMARON PRO LN1', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:53', '60 Ah, 550 CCA, 12 V', '623a671c-9c1d-11ef-81ed-d067e528c8df', 'Amaron Pro LN2L', '0.00', 'Pro', 'LN2L', 'AMARON PRO LN2', '2026-11-30 19:02:53'), (true, 'Amaron', '2026-11-30 19:02:54', '74 Ah, 690 CCA, 12 V', '623f0b99-9c1d-11ef-81ed-d067e528c8df', 'Amaron Pro LN3', '0.00', 'Pro', 'LN3', 'AMARON PRO LN3', '2026-11-30 19:02:54'), (true, 'Amaron', '2026-11-30 19:02:54', '80 Ah, 730 CCA, 12 V', '6272383b-9c1d-11ef-81ed-d067e528c8df', 'Amaron Pro LN4L', '0.00', 'Pro', 'LN4L', 'AMARON PRO LN4', '2026-11-30 19:02:54'), (true, 'Amaron', '2026-11-30 19:02:54', '100 Ah, 900 CCA, 12 V', '62976c41-9c1d-11ef-81ed-d067e528c8df', 'Amaron Pro LN5', '0.00', 'Pro', 'LN5', 'AMARON PRO LN5', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '85 Ah, 657 CCA, 12 V', 'c3a78a61-9cbf-11ef-81ed-d067e528c8df', 'Century Hybrid N100', '0.00', 'Hybrid', 'N100', 'CENTURY HYBRID WET N100', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '110 Ah, 720 CCA, 12 V', 'c3ae3538-9cbf-11ef-81ed-d067e528c8df', 'Century Hybrid N120', '0.00', 'Hybrid', 'N120', 'CENTURY HYBRID WET N120', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '120 Ah, 815 CCA, 12 V', 'c3b43e73-9cbf-11ef-81ed-d067e528c8df', 'Century Hybrid N150', '0.00', 'Hybrid', 'N150', 'CENTURY HYBRID WET N150', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '150 Ah, 1020 CCA, 12 V', 'c3badc14-9cbf-11ef-81ed-d067e528c8df', 'Century Hybrid N200', '0.00', 'Hybrid', 'N200', 'CENTURY HYBRID WET N200', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '65 Ah, 550 CCA, 12 V', 'c3c05e01-9cbf-11ef-81ed-d067e528c8df', 'Century Hybrid N70ZL', '0.00', 'Hybrid', 'N70ZL', 'CENTURY HYBRID WET N70ZL', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '65 Ah, 550 CCA, 12 V', 'c3c66fb5-9cbf-11ef-81ed-d067e528c8df', 'Century Hybrid N70ZR', '0.00', 'Hybrid', 'N70ZR', 'CENTURY HYBRID WET N70ZR', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '55 Ah, 420 CCA, 12 V', 'c3cc7fa5-9cbf-11ef-81ed-d067e528c8df', 'Century Hybrid NS70L', '0.00', 'Hybrid', 'NS70L', 'CENTURY HYBRID WET NS70L', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '55 Ah, 420 CCA, 12 V', 'c3d2d9e9-9cbf-11ef-81ed-d067e528c8df', 'Century Hybrid NS70R', '0.00', 'Hybrid', 'NS70R', 'CENTURY HYBRID WET NS70R', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '70 Ah, 610 CCA, 12 V', 'c3d8a648-9cbf-11ef-81ed-d067e528c8df', 'Century Marathoner Max D23L', '0.00', 'Marathoner Max', 'D23L', 'CENTURY MARATHONER MAX 75D23L', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '100 Ah, 900 CCA, 12 V', 'c3dd3a50-9cbf-11ef-81ed-d067e528c8df', 'Century Marathoner Max LN5', '0.00', 'Marathoner Max', 'LN5', 'CENTURY MARATHONER MAX DIN100L', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '60 Ah, 550 CCA, 12 V', 'c3e3b283-9cbf-11ef-81ed-d067e528c8df', 'Century Marathoner Max LN2L', '0.00', 'Marathoner Max', 'LN2L', 'CENTURY MARATHONER MAX DIN55L', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '60 Ah, 550 CCA, 12 V', 'c3ea63c9-9cbf-11ef-81ed-d067e528c8df', 'Century Marathoner Max LN2R', '0.00', 'Marathoner Max', 'LN2R', 'CENTURY MARATHONER MAX DIN55R', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '66 Ah, 680 CCA, 12 V', 'c3f04c22-9cbf-11ef-81ed-d067e528c8df', 'Century Marathoner Max LN3', '0.00', 'Marathoner Max', 'LN3', 'CENTURY MARATHONER MAX DIN66L', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '95 Ah, 790 CCA, 12 V', 'c3f5b4af-9cbf-11ef-81ed-d067e528c8df', 'Century Marathoner Max LN4L', '0.00', 'Marathoner Max', 'LN4L', 'CENTURY MARATHONER MAX DIN80L', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '45 Ah, 500 CCA, 12 V', 'c3fdff58-9cbf-11ef-81ed-d067e528c8df', 'Century Marathoner Max EFB M42L', '0.00', 'Marathoner Max', 'EFB M42L', 'CENTURY MARATHONER MAX EFB M42L', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '45 Ah, 500 CCA, 12 V', 'c406ebe4-9cbf-11ef-81ed-d067e528c8df', 'Century Marathoner Max EFB M42R', '0.00', 'Marathoner Max', 'EFB M42R', 'CENTURY MARATHONER MAX EFB M42R', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '100 Ah, 800 CCA, 12 V', 'c41b51c9-9cbf-11ef-81ed-d067e528c8df', 'Century Marathoner Max N100', '0.00', 'Marathoner Max', 'N100', 'CENTURY MARATHONER MAX N100', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '140 Ah, 900 CCA, 12 V', 'c4206b85-9cbf-11ef-81ed-d067e528c8df', 'Century Marathoner Max N120', '0.00', 'Marathoner Max', 'N120', 'CENTURY MARATHONER MAX N120', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '150 Ah, 1000 CCA, 12 V', 'c4280347-9cbf-11ef-81ed-d067e528c8df', 'Century Marathoner Max N150', '0.00', 'Marathoner Max', 'N150', 'CENTURY MARATHONER MAX N150', '2026-11-30 19:02:54'), (true, 'Century', '2026-11-30 19:02:54', '205 Ah, 1206 CCA, 12 V', 'c42eb927-9cbf-11ef-81ed-d067e528c8df', 'Century Marathoner Max N200', '0.00', 'Marathoner Max', 'N200', 'CENTURY MARATHONER MAX N200', '2026-11-30 19:02:54');
 

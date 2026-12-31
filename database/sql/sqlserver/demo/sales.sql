@@ -163,6 +163,69 @@ GO
 if object_id(N'"link_references"', 'U') is not null drop table "link_references";
 GO
 
+drop trigger if exists payments_update_invoice;
+GO
+
+drop trigger if exists payments_no_change;
+GO
+
+drop trigger if exists payments_no_delete;
+GO
+
+create trigger payments_update_invoice on payments after insert as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    update i set payment_status = case when i.paid_total + p.amount >= i.net_total then 'paid' else 'partial' end,
+                        paid_total = i.paid_total + p.amount, updated_at = coalesce(p.at, current_timestamp)
+                    from invoices i join (select invoice_id, sum(amount) as amount, max(created_at) as at from inserted group by invoice_id) p on p.invoice_id = i.id;
+end;
+GO
+
+create trigger payments_no_change on payments after update as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    if exists (select 1 from inserted i join deleted d on d.id = i.id where i.invoice_id <> d.invoice_id or i.amount <> d.amount or i.method <> d.method)
+        throw 51000, 'AUTOBATTERY: A payment cannot be changed after it is saved.', 1;
+end;
+GO
+
+create trigger payments_no_delete on payments after delete as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    if exists (select 1 from deleted)
+        throw 51000, 'AUTOBATTERY: A payment cannot be deleted.', 1;
+end;
+GO
+
+drop procedure if exists sales_battery_report;
+GO
+
+create procedure sales_battery_report @p_from date, @p_to date, @p_location uniqueidentifier as
+begin
+    set nocount on;
+select t.sku, max(t.description) as name,
+    sum(t.quantity) as units,
+    count(distinct i.id) as invoices,
+    count(distinct c.id) as customers,
+    sum(case when w.id is not null then t.quantity else 0 end) as with_warranty,
+    sum(t.net_amount) as sales,
+    sum(t.net_amount) * 100.0 / nullif((select sum(a.net_amount) from invoice_items a join invoices ai on ai.id = a.invoice_id
+        where ai.status in ('issued', 'completed') and ai.issued_at >= @p_from and ai.issued_at < @p_to
+        and (@p_location is null or ai.location_ref = @p_location)), 0) as share
+from invoice_items t
+join invoices i on i.id = t.invoice_id
+join customers c on c.id = i.customer_id
+left join warranties w on w.id = t.warranty_id
+where i.status in ('issued', 'completed') and i.issued_at >= @p_from and i.issued_at < @p_to
+    and (@p_location is null or i.location_ref = @p_location)
+group by t.sku
+order by units desc, sales desc, t.sku;
+end;
+GO
+
 insert into [migrations] ([migration], [batch]) values (N'0001_01_01_000000_create_users_table', 1);
 GO
 
@@ -182,6 +245,12 @@ insert into [migrations] ([migration], [batch]) values (N'2026_12_22_140000_crea
 GO
 
 insert into [migrations] ([migration], [batch]) values (N'2026_12_31_120000_drop_copied_tables', 1);
+GO
+
+insert into [migrations] ([migration], [batch]) values (N'2026_12_31_160000_add_triggers_and_procedure', 1);
+GO
+
+exec sp_set_session_context N'autobattery_quiet', 1;
 GO
 
 insert into [customers] ([id], [name], [ic_no], [phone], [email], [notes], [active], [created_at], [updated_at]) values
@@ -5299,4 +5368,7 @@ GO
 insert into [link_outbox] ([event_id], [destination], [kind], [record_id], [version], [payload], [status], [attempts], [next_attempt_at], [last_error], [sent_at], [created_at], [updated_at]) values
 (N'64366aa1-3bd9-4c16-842a-3bc75cd02932', N'inventory', N'invoice.issued', N'01a2caf7-7dba-7340-9aec-429942f1afe0', 1, N'{"invoice_id":"01a2caf7-7dba-7340-9aec-429942f1afe0","invoice_number":"INV-BKCBANDARSERIALAM-261231-001","location_id":"30ecaf0e-69bb-11ef-8e56-401a58b01058","items":[{"product_id":"f3c9b926-9cbf-11ef-81ed-d067e528c8df","quantity":1}]}', N'sent', 1, NULL, NULL, N'2026-12-31 09:05:00', N'2026-12-31 09:05:00', N'2026-12-31 09:05:00'),
 (N'd97affe2-d959-4312-a9a6-e234675cedb1', N'inventory', N'invoice.issued', N'01a2caf7-7dc1-701a-8c41-a6fb29664e07', 1, N'{"invoice_id":"01a2caf7-7dc1-701a-8c41-a6fb29664e07","invoice_number":"INV-BKCBENUT-261231-001","location_id":"4acf1672-69c1-11ef-8e56-401a58b01058","items":[{"product_id":"c4749bd6-9cbf-11ef-81ed-d067e528c8df","quantity":1}]}', N'sent', 1, NULL, NULL, N'2026-12-31 14:30:00', N'2026-12-31 14:30:00', N'2026-12-31 14:30:00');
+GO
+
+exec sp_set_session_context N'autobattery_quiet', null;
 GO

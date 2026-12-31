@@ -321,6 +321,12 @@ Most messages have an **Open** button that goes to the record, in the same syste
 
 Every system opens on a dashboard with its headline figures, charts and a list of work waiting (late deliveries, low stock, unpaid invoices, bills coming due). HQ shows live figures and charts from all five systems, fetched through the data link, so it still works when the systems run on different computers. If a system is offline, its card and charts say so.
 
+## Triggers, stored procedures and reports
+
+Each system's database has its own triggers and one stored procedure, shown on **Reports** in its menu. The list, with every JOIN and what it gives, is in [docs/DATABASE-PROGRAMS.md](docs/DATABASE-PROGRAMS.md). `php artisan autobattery:install` makes them. MySQL with its binary log on needs `log_bin_trust_function_creators=1` when the system's user is not a server admin.
+
+Set `APP_DEBUG=false` in `.env`, so people see a clear error page instead of technical details.
+
 ## Backup and recovery
 
 Every system has **Settings → Backup & recovery**, for admins (for example `sales@gmail.com`). The backups are kept at HQ.
@@ -336,7 +342,7 @@ Restoring one system doesn't change the others, so they may no longer match. To 
 
 Backups are files in `storage/app/private/backups/<system>/` on HQ; only the schedule is kept in a table (`backup_schedules`). To put a downloaded zip back on a new HQ computer, extract it into `storage/app/private/backups/`. Backups contain customer details and password hashes, and any computer with the `LINK_TOKEN` can ask HQ for them.
 
-Backups work with every database: SQLite, SQL Server, MySQL and PostgreSQL. Whatever the system uses, the backup file is the same kind (a compressed SQLite file of every table), so it can be checked, downloaded and restored the same way. A restore puts back the rows only: the database's tables must already be there, made by `autobattery:install` at the same version. On SQL Server, a backup waits for people saving at that moment unless the database allows snapshot reads (`ALTER DATABASE autobattery_procurement SET ALLOW_SNAPSHOT_ISOLATION ON`).
+Backups work with every database: SQLite, SQL Server, MySQL and PostgreSQL. Whatever the system uses, the backup file is the same kind (a compressed, encrypted SQLite file of every table), so it can be checked, downloaded and restored the same way. A restore puts back the rows only: the database's tables must already be there, made by `autobattery:install` at the same version. On SQL Server, a backup waits for people saving at that moment unless the database allows snapshot reads (`ALTER DATABASE autobattery_procurement SET ALLOW_SNAPSHOT_ISOLATION ON`).
 
 ### Backup schedule
 

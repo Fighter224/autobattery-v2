@@ -1,10 +1,12 @@
 <?php
 
+use App\Support\SystemReport;
 use App\Support\Systems;
 use App\Systems\Accounting\Filament\Pages\ProfitLoss;
 use App\Systems\Accounting\Models\SupplierBill;
 use App\Systems\Procurement\Models\PurchaseOrder;
 use App\Systems\Sales\Models\Invoice;
+use Filament\Facades\Filament;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -37,6 +39,17 @@ Route::get('/print/accounting/profit-loss', function (Request $request) {
 
     return view('documents.print', ['view' => 'documents.profit-loss', 'data' => $report, 'title' => 'Profit and loss '.$report['label']]);
 })->name('documents.profit-loss');
+
+// A system's report on paper, with the choices made on its Report page.
+Route::get('/print/{system}/report', function (Request $request, string $system) {
+    abort_unless(Systems::runsHere($system), 404);
+    $user = auth($system)->user();
+    abort_unless($user && $user->canAccessPanel(Filament::getPanel($system)), 403);
+    Filament::setCurrentPanel(Filament::getPanel($system)); // branch accounts only get their own branch
+    $report = SystemReport::make($system, $request->query());
+
+    return view('documents.print', ['view' => 'documents.report', 'data' => $report, 'title' => $report['title']]);
+})->whereIn('system', Systems::ALL)->name('documents.report');
 
 // Messages sent before these pages' addresses were corrected still carry the old ones (they are kept for 30 days).
 if (Systems::runsHere('inventory')) {

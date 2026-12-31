@@ -90,7 +90,9 @@ foreach ($drivers as $folder => $driver) {
             if (str_starts_with($q['query'], 'select')) {
                 continue; // a migration looking at the database, not a change
             }
-            $sql[] = rtrim(interpolate($db, $q['query'], $q['bindings']), ';').';';
+            $one = rtrim(interpolate($db, $q['query'], $q['bindings']), ';');
+            // A trigger or procedure has ; inside it: tell the MySQL client where it really ends.
+            $sql[] = $driver === 'mysql' && preg_match('/^create (trigger|procedure) /', $one) ? "DELIMITER $$\n$one$$\nDELIMITER ;" : $one.';';
         }
         $sep = $driver === 'sqlsrv' ? "\nGO\n\n" : "\n\n";
         $header = '-- AutoBattery: '.Systems::label($system).' for '.match ($driver) {

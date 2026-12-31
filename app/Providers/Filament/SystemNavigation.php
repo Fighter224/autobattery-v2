@@ -12,7 +12,7 @@ final class SystemNavigation
             'procurement' => ['Buying', 'Suppliers'],
             'inventory' => ['Stock', 'Catalogue'],
             'sales' => ['Selling', 'Customers'],
-            'accounting' => ['Suppliers', 'Running costs', 'Reports'],
-        }, 'Settings'];
+            'accounting' => ['Suppliers', 'Running costs'],
+        }, 'Reports', 'Settings'];
     }
 }

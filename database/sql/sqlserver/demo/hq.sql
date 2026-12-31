@@ -94,6 +94,73 @@ GO
 create unique index "backup_schedules_system_unique" on "backup_schedules" ("system");
 GO
 
+drop trigger if exists users_admin_follows_role_insert;
+GO
+
+drop trigger if exists users_admin_follows_role_update;
+GO
+
+drop trigger if exists users_keep_one_admin_update;
+GO
+
+drop trigger if exists users_keep_one_admin_delete;
+GO
+
+create trigger users_admin_follows_role_insert on users after insert as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    update u set is_admin = case when u.role = 'admin' then 1 else 0 end from users u join inserted i on i.id = u.id;
+end;
+GO
+
+create trigger users_admin_follows_role_update on users after update as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    update u set is_admin = case when u.role = 'admin' then 1 else 0 end from users u join inserted i on i.id = u.id where u.is_admin <> case when u.role = 'admin' then 1 else 0 end;
+end;
+GO
+
+create trigger users_keep_one_admin_update on users after update as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    if exists (select 1 from deleted where role = 'admin' and active = 1) and not exists (select 1 from users where role = 'admin' and active = 1)
+        throw 51000, 'AUTOBATTERY: At least one active admin is needed. Make someone else an admin first.', 1;
+end;
+GO
+
+create trigger users_keep_one_admin_delete on users after delete as
+begin
+    set nocount on;
+    if session_context(N'autobattery_quiet') is not null return;
+    if exists (select 1 from deleted where role = 'admin' and active = 1) and not exists (select 1 from users where role = 'admin' and active = 1)
+        throw 51000, 'AUTOBATTERY: At least one active admin is needed. Make someone else an admin first.', 1;
+end;
+GO
+
+drop procedure if exists hq_staff_report;
+GO
+
+create procedure hq_staff_report @p_type varchar(40) as
+begin
+    set nocount on;
+select l.code, l.name, l.city, l.location_type,
+    count(u.id) as staff,
+    sum(case when u.role in ('admin', 'manager') then 1 else 0 end) as managers,
+    sum(case when u.role = 'storekeeper' then 1 else 0 end) as storekeepers,
+    sum(case when u.role = 'cashier' then 1 else 0 end) as cashiers,
+    sum(case when u.role = 'accountant' then 1 else 0 end) as accountants,
+    count(u.id) * 100.0 / nullif((select count(*) from users a where a.active = 1 and a.location_id is not null), 0) as share
+from locations l
+left join users u on u.location_id = l.id and u.active = 1
+where l.active = 1 and (@p_type is null or l.location_type = @p_type)
+group by l.id, l.code, l.name, l.city, l.location_type
+order by count(u.id) desc, l.code;
+end;
+GO
+
 insert into [migrations] ([migration], [batch]) values (N'0001_01_01_000000_create_users_table', 1);
 GO
 
@@ -107,6 +174,12 @@ insert into [migrations] ([migration], [batch]) values (N'2026_12_10_100000_crea
 GO
 
 insert into [migrations] ([migration], [batch]) values (N'2026_12_22_150000_create_backup_schedules_table', 1);
+GO
+
+insert into [migrations] ([migration], [batch]) values (N'2026_12_31_160000_add_triggers_and_procedure', 1);
+GO
+
+exec sp_set_session_context N'autobattery_quiet', 1;
 GO
 
 insert into [locations] ([id], [code], [name], [location_type], [city], [active], [created_at], [updated_at]) values
@@ -166,4 +239,7 @@ insert into [users] ([name], [email], [email_verified_at], [password], [remember
 (N'Hafiz Subramaniam', N'hafiz.subramaniam@autobattery.test', NULL, N'$2y$12$Bx0i0nfvUTfIKzitsB8liOF04bT9m63soGDGXftPMr5WlvJiUL6E.', NULL, 0, N'32a8cee8-249e-4a54-a15c-4944574fc84e', N'cashier', 1, N'2026-10-02 08:00:00', N'2026-10-02 08:00:00', N'1bed24da-7753-4238-9323-b2899a3165c9'),
 (N'Mei Ling Aziz', N'mei.ling.aziz@autobattery.test', NULL, N'$2y$12$OM0xTrsgTecmieuNovgacOcEsAyjBekGN3nRFCD6.ogbGIQDWYupK', NULL, 0, N'fa538419-f925-44cd-b677-c20b66181bda', N'cashier', 1, N'2026-10-02 08:00:00', N'2026-10-02 08:00:00', N'30ecaf0e-69bb-11ef-8e56-401a58b01058'),
 (N'Kumar Kah Wai', N'kumar.kah.wai@autobattery.test', NULL, N'$2y$12$8z4RbBHJ/geWjLjl46i5.epTkDHgVm0G9RhEarba5EzotFGUJLP6m', NULL, 0, N'd0f4a224-7e18-48b0-9064-6b6d65d32a16', N'cashier', 1, N'2026-10-02 08:00:00', N'2026-10-02 08:00:00', N'4acf1672-69c1-11ef-8e56-401a58b01058');
+GO
+
+exec sp_set_session_context N'autobattery_quiet', null;
 GO
