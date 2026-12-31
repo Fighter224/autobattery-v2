@@ -215,7 +215,7 @@ class BackupRecovery extends Page
             ->requiresConfirmation()
             ->modalHeading(fn (array $arguments) => 'Restore '.Systems::label($this->system()).' to '.($arguments['when'] ?? 'this backup').'?')
             ->modalDescription('Everything entered in this system after that time is removed. The other systems do not change, so they may no longer match: '
-                .'for example, stock already taken for a sale that is gone. To keep all five in step, restore each one to the same "All systems" backup. '
+                .'for example, stock already taken for a sale that is gone. Tables that were lost are made again. To keep all five in step, restore each one to the same "All systems" backup. '
                 .'The current data is saved on this computer first, so you can undo this.')
             ->modalSubmitActionLabel('Restore this backup')
             ->action(fn (array $arguments) => $this->attempt(

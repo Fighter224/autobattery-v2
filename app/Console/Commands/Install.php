@@ -45,6 +45,7 @@ class Install extends Command
             if ($config['driver'] === 'sqlite' && $config['database'] !== ':memory:' && ! file_exists($config['database'])) {
                 touch($config['database']);
             }
+            $hadData = ! $this->option('fresh') && ! DB::connection($system)->getSchemaBuilder()->hasTable('migrations') && Shelf::local()->list($system) !== [];
             $this->keepOldVersion($system);
             $this->call($this->option('fresh') ? 'migrate:fresh' : 'migrate', [
                 '--database' => $system, '--force' => true, '--realpath' => true,
@@ -55,6 +56,9 @@ class Install extends Command
                 return self::FAILURE;
             }
             $this->starterData($system);
+            if ($hadData) {
+                $this->components->warn(Systems::label($system)." had data before, and starts empty now. To bring it back: php artisan autobattery:recover $system --force");
+            }
             if ($system === 'hq') {
                 $this->firstLogins();
             }

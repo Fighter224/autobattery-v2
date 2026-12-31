@@ -80,7 +80,7 @@ final class LinkApi
         }
 
         if ($action === 'backup.make' && $system !== 'hq') {
-            $gz = Backup::snapshot($system);
+            $gz = Backup::whole($system);
 
             return ['data' => base64_encode($gz), 'sha256' => hash('sha256', $gz)];
         }

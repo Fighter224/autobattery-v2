@@ -6,7 +6,13 @@
 
 $systems = ['HQ' => 'pgsql', 'PROCUREMENT' => 'sqlsrv', 'INVENTORY' => 'mysql', 'SALES' => 'mysql', 'ACCOUNTING' => 'pgsql'];
 
+$only = array_slice($argv, 1); // for example: php docker/prepare-databases.php SALES
+$tries = (int) (getenv('DB_WAIT_TRIES') ?: 60);
+
 foreach ($systems as $prefix => $default) {
+    if ($only !== [] && ! in_array($prefix, $only, true)) {
+        continue;
+    }
     $driver = getenv("{$prefix}_DB_DRIVER") ?: $default;
     if ($driver === 'sqlite') {
         continue;
@@ -36,7 +42,7 @@ foreach ($systems as $prefix => $default) {
             $pdo = $open(null);
             break;
         } catch (PDOException $e) {
-            if ($try >= 60) {
+            if ($try >= $tries) {
                 fwrite(STDERR, "$prefix database server at $host:$port is not answering: {$e->getMessage()}\n");
                 exit(1);
             }

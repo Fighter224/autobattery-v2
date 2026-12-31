@@ -342,7 +342,24 @@ Restoring one system doesn't change the others, so they may no longer match. To 
 
 Backups are files in `storage/app/private/backups/<system>/` on HQ; only the schedule is kept in a table (`backup_schedules`). To put a downloaded zip back on a new HQ computer, extract it into `storage/app/private/backups/`. Backups contain customer details and password hashes, and any computer with the `LINK_TOKEN` can ask HQ for them.
 
-Backups work with every database: SQLite, SQL Server, MySQL and PostgreSQL. Whatever the system uses, the backup file is the same kind (a compressed, encrypted SQLite file of every table), so it can be checked, downloaded and restored the same way. A restore puts back the rows only: the database's tables must already be there, made by `autobattery:install` at the same version. On SQL Server, a backup waits for people saving at that moment unless the database allows snapshot reads (`ALTER DATABASE autobattery_procurement SET ALLOW_SNAPSHOT_ISOLATION ON`).
+Backups work with every database: SQLite, SQL Server, MySQL and PostgreSQL. Whatever the system uses, the backup file is the same kind (a compressed, encrypted SQLite file of every table), so it can be checked, downloaded and restored the same way. The backup must be from the same version of AutoBattery. On SQL Server, a backup waits for people saving at that moment unless the database allows snapshot reads (`ALTER DATABASE autobattery_procurement SET ALLOW_SNAPSHOT_ISOLATION ON`).
+
+### When tables or the whole database are lost
+
+**Restore** makes missing tables again (with their triggers), then puts the data back. When the pages can't open any more, for example because the whole database is gone, run this on the system's own computer:
+
+```bash
+php artisan autobattery:recover          # or for one system: autobattery:recover sales
+```
+
+It makes the database, every table, the triggers and the stored procedure again, then loads the newest backup it can use, from HQ or from this computer. It asks before it changes anything, and does nothing when nothing is missing. In Docker: `docker compose exec app php artisan autobattery:recover`.
+
+- Everything entered after that backup is lost.
+- Keep `.env` somewhere safe: backups are encrypted with its `BACKUP_KEY` (or `LINK_TOKEN`).
+- Another file: `autobattery:recover sales --file=<downloaded backup>`.
+- `autobattery:install` (also a restart of the Docker container) makes a lost database again **empty**. Then use `autobattery:recover sales --force`, or **Restore** and choose the backup.
+- On SQL Server, MySQL and PostgreSQL, making a database needs the server's admin in `.env` (`SQLSRV_ADMIN`, `MYSQL_ADMIN` or `PGSQL_ADMIN`, each with `_PASSWORD`), unless the system's own user may create databases. Docker already has them.
+- While tables are missing no new backups are made, so a half-empty one never replaces a good one.
 
 ### Backup schedule
 

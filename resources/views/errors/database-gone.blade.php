@@ -1,0 +1,1 @@
+@include('errors.page', ['code' => 'DB', 'title' => 'Part of the database is missing', 'text' => 'A table or the whole database of this system is gone. It can be brought back from the newest backup: on the computer that runs this system, run "php artisan autobattery:recover".', 'retry' => true])

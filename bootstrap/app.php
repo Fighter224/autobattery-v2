@@ -32,7 +32,15 @@ return Application::configure(basePath: dirname(__DIR__))
                     causedByLostConnection as public;
                 }
             };
-            if (! $e instanceof QueryException || config('app.debug') || $request->expectsJson() || $request->hasHeader('X-Livewire') || ! $lost->causedByLostConnection($e)) {
+            // A table or the whole database is gone: say how to bring it back.
+            $gone = preg_match('/no such table|Database file at path|Base table or view not found|Unknown database|Undefined table|database ".+" does not exist|Invalid object name|Cannot open database/i', $e->getMessage()) === 1;
+            if (config('app.debug') || $request->expectsJson() || $request->hasHeader('X-Livewire')) {
+                return null;
+            }
+            if ($gone) {
+                return response()->view('errors.database-gone', status: 503);
+            }
+            if (! $e instanceof QueryException || ! ($lost->causedByLostConnection($e) || preg_match('/connection to server .+ failed|could not translate host name|Connection refused/is', $e->getMessage()) === 1)) {
                 return null;
             }
 

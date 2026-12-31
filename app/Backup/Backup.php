@@ -36,7 +36,7 @@ final class Backup
     /** Saves a copy here, then sends it to HQ. Throws LinkUnavailable when HQ is off; the copy here is kept. */
     public static function make(string $system, string $by, string $kind = 'manual'): array
     {
-        $gz = self::snapshot($system);
+        $gz = self::whole($system);
         $about = ['by' => $by, 'kind' => $kind];
         Shelf::local()->put($system, $gz, $about);
 
@@ -55,7 +55,7 @@ final class Backup
         foreach (Systems::ALL as $system) {
             try {
                 // The system sends its data in the answer, so it never has to call HQ back while HQ is waiting.
-                $gz = $system === 'hq' ? self::snapshot('hq') : self::unpack(Link::call($system, 'backup.make', [], self::TIMEOUT));
+                $gz = $system === 'hq' ? self::whole('hq') : self::unpack(Link::call($system, 'backup.make', [], self::TIMEOUT));
                 Shelf::hq()->put($system, $gz, ['by' => $by, 'kind' => 'all systems']);
                 $result[$system] = null;
             } catch (Throwable $e) {
@@ -100,20 +100,31 @@ final class Backup
     /**
      * Puts back the data in a backup file: one fetched above, or one the admin uploaded. The current data is saved here
      * first, and everything is replaced in one transaction: if anything goes wrong, nothing has changed.
+     * When tables are missing, every table is made again first. That cannot be undone halfway, so it is remembered until the
+     * rows are back (see Rebuild).
      */
-    public static function apply(string $system, string $gz, string $by): array
+    public static function apply(string $system, string $gz, string $by, bool $rebuild = false): array
     {
-        $sqlite = @gzdecode(Seal::open($gz));
-        if ($sqlite === false) {
-            throw new BackupFailed('This is not a complete AutoBattery backup file. Choose another one.');
-        }
-
-        $file = self::tempFile();
+        $rebuild = $rebuild || Rebuild::needed($system) || Rebuild::missingHelpers($system) !== [];
+        $file = self::unzip($gz);
         try {
-            File::put($file, $sqlite);
-            self::check($system, $file);
-            Shelf::local()->put($system, self::snapshot($system), ['by' => $by, 'kind' => 'before restore']);
-            self::replace($system, $file);
+            self::check($system, $file, $rebuild);
+            if (Rebuild::tables($system) !== []) {
+                Shelf::local()->put($system, self::snapshot($system), ['by' => $by, 'kind' => 'before restore']);
+            }
+            if ($rebuild) {
+                @set_time_limit(0);
+                try {
+                    Rebuild::run($system);
+                    self::replace($system, $file);
+                } catch (Throwable $e) {
+                    report($e);
+                    throw new BackupFailed('The recovery stopped halfway, so this system is not complete. The backup is not damaged: run php artisan autobattery:recover '.$system.'. The problem: '.$e->getMessage());
+                }
+                Rebuild::done($system);
+            } else {
+                self::replace($system, $file);
+            }
         } finally {
             File::delete($file);
         }
@@ -122,6 +133,40 @@ final class Backup
 
         // Payment and receipt pictures the restored data points to, but this computer no longer has: HQ keeps copies.
         return Proofs::bringBack($system);
+    }
+
+    /** Throws BackupFailed when this file cannot bring the whole system back. Changes nothing. */
+    public static function inspect(string $system, string $gz): void
+    {
+        $file = self::unzip($gz);
+        try {
+            self::check($system, $file, rebuild: true);
+        } finally {
+            File::delete($file);
+        }
+    }
+
+    /** The backup as a SQLite file. The caller deletes it. */
+    private static function unzip(string $gz): string
+    {
+        $sqlite = @gzdecode(Seal::open($gz));
+        if ($sqlite === false) {
+            throw new BackupFailed('This is not a complete AutoBattery backup file. Choose another one.');
+        }
+        $file = self::tempFile();
+        File::put($file, $sqlite);
+
+        return $file;
+    }
+
+    /** A snapshot to keep as a backup. Refused while tables are missing: it would look like the newest good backup. */
+    public static function whole(string $system): string
+    {
+        if (Rebuild::needed($system)) {
+            throw new BackupFailed(Systems::label($system).' has lost tables, so no new backup was made. Restore an earlier one, or run php artisan autobattery:recover '.$system);
+        }
+
+        return self::snapshot($system);
     }
 
     /** "3 pictures brought back from HQ." for the screen, or null when there was nothing to bring back. */
@@ -190,13 +235,14 @@ final class Backup
         return $gz;
     }
 
-    private static function check(string $system, string $file): void
+    private static function check(string $system, string $file, bool $rebuild): void
     {
         $migrations = 'select migration from migrations order by migration';
         try {
             $backup = new PDO("sqlite:$file", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
             $healthy = $backup->query('pragma integrity_check')->fetchColumn() === 'ok';
             $theirs = $backup->query($migrations)->fetchAll(PDO::FETCH_COLUMN);
+            $tables = $backup->query("select name from sqlite_master where type = 'table'")->fetchAll(PDO::FETCH_COLUMN);
         } catch (Throwable) {
             $healthy = false;
         }
@@ -204,9 +250,13 @@ final class Backup
         if (! $healthy) {
             throw new BackupFailed('This backup file is damaged. Choose another one.');
         }
-        $ours = DB::connection($system)->getPdo()->query($migrations)->fetchAll(PDO::FETCH_COLUMN);
+        // A rebuild makes this version's tables; its own list of migrations may be lost too.
+        $ours = $rebuild ? Rebuild::migrations($system) : DB::connection($system)->getPdo()->query($migrations)->fetchAll(PDO::FETCH_COLUMN);
         if (array_values(array_diff($theirs, self::SAME_TABLES)) !== array_values(array_diff($ours, self::SAME_TABLES))) {
             throw new BackupFailed('This backup was made by a different version of AutoBattery, or for another system, so its tables do not match. Nothing was changed.');
+        }
+        if ($lost = array_diff(Rebuild::TABLES[$system], $tables)) {
+            throw new BackupFailed('This backup was made after tables were lost ('.implode(', ', $lost).' not in it). Choose an earlier one. Nothing was changed.');
         }
     }
 
